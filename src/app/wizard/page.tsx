@@ -16,7 +16,7 @@ export default function StaticWizardPage() {
     <Suspense
       fallback={
         <div className="wizard-wrap card" style={{ textAlign: 'center', padding: 48 }}>
-          Loading photo walkthrough...
+          טוען את אשף הצילומים...
         </div>
       }
     >

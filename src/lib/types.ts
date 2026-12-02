@@ -118,8 +118,8 @@ export interface PublicCalendarEvent {
 }
 
 export const DEFAULT_SETTINGS: BuildingSettings = {
-  building_name: 'Oakwood Residence',
-  timezone: 'UTC',
+  building_name: 'בית האלון',
+  timezone: 'Asia/Jerusalem',
   open_hour: '08:00',
   close_hour: '23:00',
   slot_minutes: 30,
@@ -136,14 +136,14 @@ export const DEFAULT_SETTINGS: BuildingSettings = {
   post_booking_reminder_minutes: 0,
   photo_overdue_minutes: 120,
   rules_markdown:
-    '1. Leave the club room clean and tidy.\n2. Take all trash and recycling to the main chute.\n3. Turn off air conditioning, speakers, and lights before leaving.\n4. Keep noise respectful after 22:00.\n5. Complete the 60-second Before & After Photo Wizard on arrival and departure.',
+    '1. יש להשאיר את מועדון הדיירים נקי ומסודר כפי שהתקבל.\n2. יש לפנות את כל האשפה והמיחזור לפח המרכזי.\n3. יש לכבות מזגנים, מערכת שמע ותאורה לפני היציאה.\n4. יש לשמור על השקט בהתאם לחוקי הבניין החל מהשעה 22:00.\n5. יש להשלים את אשף הצילומים המהיר בכניסה (לפני) וביציאה (אחרי).',
 };
 
 export const DEFAULT_CHECKPOINTS: PhotoCheckpoint[] = [
   {
     checkpoint_id: 'CHK-KITCHEN',
-    label: 'Kitchen & Sink',
-    instructions: 'Capture the countertop, empty sink, and closed refrigerator.',
+    label: 'מטבח וכיור',
+    instructions: 'צלמו את השיש הנקי, הכיור הריק והמקרר הסגור.',
     example_photo_url: '',
     stage: 'both',
     required: true,
@@ -152,8 +152,8 @@ export const DEFAULT_CHECKPOINTS: PhotoCheckpoint[] = [
   },
   {
     checkpoint_id: 'CHK-MAIN-ROOM',
-    label: 'Main Tables & Chairs',
-    instructions: 'Stand by the entrance and capture the full seating area and tables.',
+    label: 'שולחנות וכיסאות',
+    instructions: 'עמדו ליד הכניסה וצלמו את החלל המרכזי, השולחנות והכיסאות.',
     example_photo_url: '',
     stage: 'both',
     required: true,
@@ -162,8 +162,8 @@ export const DEFAULT_CHECKPOINTS: PhotoCheckpoint[] = [
   },
   {
     checkpoint_id: 'CHK-TRASH',
-    label: 'Trash & Recycling Area',
-    instructions: 'Confirm bins are emptied with a fresh liner installed.',
+    label: 'פינת אשפה ומיחזור',
+    instructions: 'ודאו שהפחים רוקנו והוכנסה שקית חדשה.',
     example_photo_url: '',
     stage: 'after',
     required: true,
@@ -172,8 +172,8 @@ export const DEFAULT_CHECKPOINTS: PhotoCheckpoint[] = [
   },
   {
     checkpoint_id: 'CHK-AC-LIGHTS',
-    label: 'AC, Electronics & Lights Off',
-    instructions: 'Show the thermostat / AC unit and lights powered off before locking up.',
+    label: 'מזגן ותאורה כבויים',
+    instructions: 'צלמו את יחידת המיזוג והאורות כבויים לפני נעילת הדלת.',
     example_photo_url: '',
     stage: 'after',
     required: true,

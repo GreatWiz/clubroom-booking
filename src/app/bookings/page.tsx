@@ -9,11 +9,12 @@ import {
   Check,
   Trash2,
   KeyRound,
-  ArrowRight,
+  ArrowLeft,
   Clock,
 } from 'lucide-react';
 import type { Booking, BuildingSettings } from '@/lib/types';
 import { apiFetch, triggerIcsDownload } from '@/lib/client/api';
+import { BOOKING_STATUS_HE, NUKI_STATUS_HE, PHOTO_STATUS_HE } from '@/lib/i18n/he';
 
 export default function MyBookingsPage() {
   const [bookings, setBookings] = useState<Booking[]>([]);
@@ -51,16 +52,16 @@ export default function MyBookingsPage() {
   }
 
   async function handleCancel(bookingId: string) {
-    if (!confirm('Cancel this booking and revoke its temporary Nuki door access?')) return;
+    if (!confirm('לבטל את ההזמנה ולבטל את קוד הכניסה הזמני ב-Nuki?')) return;
     setBusyId(bookingId);
     setMessage('');
     try {
       const res = await apiFetch(`/api/bookings/${bookingId}`, { method: 'DELETE' });
       const data = await res.json();
       if (!res.ok) {
-        setMessage(data.error || 'Could not cancel booking.');
+        setMessage(data.error || 'לא ניתן לבטל את ההזמנה.');
       } else {
-        setMessage('Booking cancelled and temporary Nuki access revoked.');
+        setMessage('ההזמנה בוטלה והמפתח הזמני ב-Nuki הוסר.');
         await load();
       }
     } finally {
@@ -72,13 +73,13 @@ export default function MyBookingsPage() {
     return (
       <div className="card stack-md" style={{ maxWidth: 460, margin: '36px auto', textAlign: 'center' }}>
         <h1 className="page-title" style={{ fontSize: 22 }}>
-          Sign in to view your bookings
+          יש להתחבר כדי לצפות בהזמנות שלך
         </h1>
         <p className="page-subtitle">
-          Access your temporary Nuki door PINs and Before/After photo walkthroughs.
+          צפייה בקוד הכניסה הזמני של Nuki והפעלת אשף צילומי הכניסה והיציאה.
         </p>
         <Link href="/login" className="btn btn-primary btn-lg">
-          Sign In
+          התחברות
         </Link>
       </div>
     );
@@ -88,13 +89,13 @@ export default function MyBookingsPage() {
     <div className="stack-lg">
       <div className="page-header">
         <div>
-          <h1 className="page-title">My Bookings &amp; Access Pass</h1>
+          <h1 className="page-title">ההזמנות שלי ומפתח חכם</h1>
           <p className="page-subtitle">
-            View your Nuki door keys, export calendar invites, and launch your Check-In / Check-Out photo wizards.
+            צפו בקוד הכניסה ל-Nuki, הוסיפו ליומן והפעילו את אשף צילומי הכניסה והיציאה.
           </p>
         </div>
         <Link href="/" className="btn btn-primary">
-          New Reservation
+          הזמנה חדשה
         </Link>
       </div>
 
@@ -102,17 +103,17 @@ export default function MyBookingsPage() {
 
       {authenticated === null ? (
         <div className="card" style={{ textAlign: 'center', padding: 40, color: 'var(--ink-muted)' }}>
-          Loading your bookings...
+          טוען את ההזמנות שלך...
         </div>
       ) : bookings.length === 0 ? (
         <div className="card stack-md" style={{ textAlign: 'center', padding: 42 }}>
-          <div style={{ fontWeight: 600, fontSize: 17 }}>No bookings yet</div>
+          <div style={{ fontWeight: 600, fontSize: 17 }}>עדיין אין הזמנות</div>
           <div style={{ color: 'var(--ink-muted)', fontSize: 14 }}>
-            Pick a date on the calendar to reserve the club room for your next gathering.
+            בחרו תאריך פנוי בלוח השנה כדי להזמין את מועדון הדיירים לאירוע הבא שלכם.
           </div>
           <div>
             <Link href="/" className="btn btn-primary">
-              Browse Calendar
+              מעבר ללוח השנה
             </Link>
           </div>
         </div>
@@ -126,17 +127,17 @@ export default function MyBookingsPage() {
                   <div>
                     <div className="row" style={{ gap: 8 }}>
                       <h2 style={{ margin: 0, fontSize: 18 }}>
-                        {b.event_title || 'Club Room Reservation'}
+                        {b.event_title || 'הזמנת מועדון הדיירים'}
                       </h2>
-                      <span className={`badge badge-${b.status}`}>{b.status}</span>
+                      <span className={`badge badge-${b.status}`}>{BOOKING_STATUS_HE[b.status]}</span>
                     </div>
                     <div className="row" style={{ marginTop: 6, fontSize: 13.5, color: 'var(--ink-muted)' }}>
                       <Clock size={14} />
-                      <span className="mono">
+                      <span className="mono ltr">
                         {b.date} · {b.start_time}–{b.end_time}
                       </span>
-                      <span>· {b.guests_count} guests</span>
-                      <span>· ID {b.booking_id}</span>
+                      <span>· {b.guests_count} אורחים</span>
+                      <span className="ltr">· {b.booking_id}</span>
                     </div>
                   </div>
 
@@ -147,7 +148,7 @@ export default function MyBookingsPage() {
                         className="btn btn-secondary btn-sm"
                         onClick={() => triggerIcsDownload(b.booking_id, b.date)}
                       >
-                        <CalendarPlus size={15} /> .ics
+                        <CalendarPlus size={15} /> הוסף ליומן
                       </button>
                     )}
                     {active && (
@@ -157,7 +158,7 @@ export default function MyBookingsPage() {
                         disabled={busyId === b.booking_id}
                         onClick={() => handleCancel(b.booking_id)}
                       >
-                        <Trash2 size={14} /> Cancel
+                        <Trash2 size={14} /> ביטול
                       </button>
                     )}
                   </div>
@@ -169,22 +170,18 @@ export default function MyBookingsPage() {
                     <div>
                       <div className="access-pass-label">
                         {b.nuki_auth_type === 'keypad_pin'
-                          ? 'Nuki Keypad PIN Code'
-                          : 'Nuki Smart Lock App Invite'}
+                          ? 'קוד כניסה לקודן Nuki'
+                          : 'הזמנה לאפליקציית Nuki'}
                       </div>
-                      <div className="access-pass-code">
+                      <div className="access-pass-code ltr">
                         {b.nuki_status === 'issued'
                           ? b.nuki_access_code
-                          : b.nuki_status === 'scheduled'
-                            ? 'Scheduled (24h before)'
-                            : b.nuki_status === 'failed'
-                              ? 'Pending retry'
-                              : b.nuki_status}
+                          : NUKI_STATUS_HE[b.nuki_status]}
                       </div>
                       <div className="access-pass-meta">
                         {settings
-                          ? `Valid ${settings.buffer_before_minutes}m before start until ${settings.buffer_after_minutes}m after end`
-                          : 'Temporary time-limited access'}
+                          ? `פעיל ${settings.buffer_before_minutes} דק׳ לפני ההתחלה ועד ${settings.buffer_after_minutes} דק׳ אחרי הסיום`
+                          : 'גישה זמנית לזמן האירוע'}
                       </div>
                     </div>
 
@@ -196,11 +193,11 @@ export default function MyBookingsPage() {
                       >
                         {copiedId === b.booking_id ? (
                           <>
-                            <Check size={15} /> Copied
+                            <Check size={15} /> הועתק!
                           </>
                         ) : (
                           <>
-                            <Copy size={15} /> Copy PIN
+                            <Copy size={15} /> העתק קוד
                           </>
                         )}
                       </button>
@@ -215,10 +212,10 @@ export default function MyBookingsPage() {
                   <div className="compare-grid">
                     <div className="card-subtle row-between">
                       <div>
-                        <div style={{ fontWeight: 700, fontSize: 13.5 }}>1. Check-In (Before)</div>
+                        <div style={{ fontWeight: 700, fontSize: 13.5 }}>1. צילומי כניסה (לפני)</div>
                         <div style={{ marginTop: 4 }}>
                           <span className={`badge badge-${b.before_photos_status}`}>
-                            {b.before_photos_status.replace('_', ' ')}
+                            {PHOTO_STATUS_HE[b.before_photos_status]}
                           </span>
                         </div>
                       </div>
@@ -227,17 +224,17 @@ export default function MyBookingsPage() {
                         className="btn btn-primary btn-sm"
                       >
                         <Camera size={14} />{' '}
-                        {b.before_photos_status === 'complete' ? 'Review' : 'Start Wizard'}
-                        <ArrowRight size={14} />
+                        {b.before_photos_status === 'complete' ? 'צפייה' : 'התחל אשף'}
+                        <ArrowLeft size={14} />
                       </Link>
                     </div>
 
                     <div className="card-subtle row-between">
                       <div>
-                        <div style={{ fontWeight: 700, fontSize: 13.5 }}>2. Check-Out (After)</div>
+                        <div style={{ fontWeight: 700, fontSize: 13.5 }}>2. צילומי יציאה (אחרי)</div>
                         <div style={{ marginTop: 4 }}>
                           <span className={`badge badge-${b.after_photos_status}`}>
-                            {b.after_photos_status.replace('_', ' ')}
+                            {PHOTO_STATUS_HE[b.after_photos_status]}
                           </span>
                         </div>
                       </div>
@@ -246,8 +243,8 @@ export default function MyBookingsPage() {
                         className="btn btn-accent btn-sm"
                       >
                         <Camera size={14} />{' '}
-                        {b.after_photos_status === 'complete' ? 'Review' : 'Start Wizard'}
-                        <ArrowRight size={14} />
+                        {b.after_photos_status === 'complete' ? 'צפייה' : 'התחל אשף'}
+                        <ArrowLeft size={14} />
                       </Link>
                     </div>
                   </div>

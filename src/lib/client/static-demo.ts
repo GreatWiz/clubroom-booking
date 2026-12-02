@@ -24,7 +24,7 @@ interface StaticDemoDb {
   pendingOtp?: { residentId: string; code: string; token: string };
 }
 
-const STORAGE_KEY = 'clubroom_static_demo_v1';
+const STORAGE_KEY = 'clubroom_static_demo_he_v2';
 
 function buildSeedDb(): StaticDemoDb {
   const today = new Date();
@@ -38,50 +38,50 @@ function buildSeedDb(): StaticDemoDb {
     residents: [
       {
         resident_id: 'RES-ADMIN',
-        full_name: 'Maya Levi (Committee)',
-        apartment: '1A',
+        full_name: 'מאיה לוי (ועד הבית)',
+        apartment: '1א',
         email: 'admin@oakwood.house',
         phone_e164: '+972501111111',
         role: 'admin',
         status: 'active',
         preferred_channel: 'email',
-        notes: 'Building committee chair',
+        notes: 'יו"ר ועד הבית',
       },
       {
         resident_id: 'RES-001',
-        full_name: 'Dana Cohen',
-        apartment: '4B',
+        full_name: 'דנה כהן',
+        apartment: '4ב',
         email: 'dana@oakwood.house',
         phone_e164: '+972502222222',
         role: 'resident',
         status: 'active',
         preferred_channel: 'email',
-        notes: 'Owner',
+        notes: 'בעלת דירה',
       },
       {
         resident_id: 'RES-002',
-        full_name: 'Omer Shapiro',
-        apartment: '7C',
+        full_name: 'עומר שפירא',
+        apartment: '7ג',
         email: 'omer@oakwood.house',
         phone_e164: '+972503333333',
         role: 'resident',
         status: 'active',
         preferred_channel: 'email',
-        notes: 'Tenant',
+        notes: 'שוכר',
       },
     ],
     bookings: [
       {
         booking_id: `BK-${tomorrow.replace(/-/g, '')}-DEMO1`,
         resident_id: 'RES-001',
-        apartment: '4B',
-        resident_name: 'Dana Cohen',
+        apartment: '4ב',
+        resident_name: 'דנה כהן',
         date: tomorrow,
         start_time: '18:00',
         end_time: '21:00',
-        start_iso: `${tomorrow}T18:00:00.000Z`,
-        end_iso: `${tomorrow}T21:00:00.000Z`,
-        event_title: 'Family Birthday Dinner',
+        start_iso: `${tomorrow}T16:00:00.000Z`,
+        end_iso: `${tomorrow}T19:00:00.000Z`,
+        event_title: 'ארוחת יום הולדת משפחתית',
         guests_count: 14,
         status: 'confirmed',
         nuki_auth_id: 'demo-auth-1',
@@ -99,14 +99,14 @@ function buildSeedDb(): StaticDemoDb {
       {
         booking_id: `BK-${nextWeek.replace(/-/g, '')}-DEMO2`,
         resident_id: 'RES-002',
-        apartment: '7C',
-        resident_name: 'Omer Shapiro',
+        apartment: '7ג',
+        resident_name: 'עומר שפירא',
         date: nextWeek,
         start_time: '16:00',
         end_time: '19:30',
-        start_iso: `${nextWeek}T16:00:00.000Z`,
-        end_iso: `${nextWeek}T19:30:00.000Z`,
-        event_title: 'Kids Playdate & Board Games',
+        start_iso: `${nextWeek}T14:00:00.000Z`,
+        end_iso: `${nextWeek}T17:30:00.000Z`,
+        event_title: 'מפגש ילדים ומשחקי קופסה',
         guests_count: 10,
         status: 'confirmed',
         nuki_auth_id: 'demo-auth-2',
@@ -132,7 +132,7 @@ function buildSeedDb(): StaticDemoDb {
         action: 'STATIC_DEMO_INIT',
         booking_id: '',
         status: 'ok',
-        details: 'Initialized browser-local GitHub Pages preview',
+        details: 'אתחול תצוגת דמו מקומית בדפדפן',
       },
     ],
     sessionResidentId: 'RES-001',
@@ -273,7 +273,7 @@ export async function handleStaticDemoApi(path: string, init?: RequestInit): Pro
       return jsonResponse(
         {
           error:
-            'Resident not found in demo directory. Try admin@oakwood.house, dana@oakwood.house, or +972503333333.',
+            'הדייר לא נמצא במאגר הדמו. נסו admin@oakwood.house, dana@oakwood.house או +972503333333.',
         },
         404
       );
@@ -294,10 +294,10 @@ export async function handleStaticDemoApi(path: string, init?: RequestInit): Pro
   if (pathname === '/api/auth/verify-otp' && method === 'POST') {
     const body = JSON.parse(String(init?.body || '{}')) as { challengeToken?: string; code?: string };
     if (!db.pendingOtp || db.pendingOtp.token !== body.challengeToken || db.pendingOtp.code !== body.code) {
-      return jsonResponse({ error: 'Invalid verification code.' }, 401);
+      return jsonResponse({ error: 'קוד האימות שגוי. נסו שוב.' }, 401);
     }
     const resident = db.residents.find((r) => r.resident_id === db.pendingOtp?.residentId);
-    if (!resident) return jsonResponse({ error: 'Resident not found.' }, 404);
+    if (!resident) return jsonResponse({ error: 'הדייר לא נמצא.' }, 404);
     db.sessionResidentId = resident.resident_id;
     db.pendingOtp = undefined;
     saveDb(db);
@@ -321,10 +321,12 @@ export async function handleStaticDemoApi(path: string, init?: RequestInit): Pro
           end_iso: b.end_iso,
           status: b.status,
           label: isMine
-            ? b.event_title || `Your Booking (Apt ${b.apartment})`
+            ? b.event_title || `ההזמנה שלך (דירה ${b.apartment})`
             : showApt
-              ? `Reserved · Apt ${b.apartment}`
-              : 'Reserved',
+              ? `שמור · דירה ${b.apartment}`
+              : b.status === 'pending'
+                ? 'ממתין לאישור'
+                : 'שמור',
           is_mine: isMine,
           apartment: showApt ? b.apartment : undefined,
         };
@@ -345,7 +347,7 @@ export async function handleStaticDemoApi(path: string, init?: RequestInit): Pro
   }
 
   if (pathname === '/api/bookings' && method === 'POST') {
-    if (!current) return jsonResponse({ error: 'Please sign in first.' }, 401);
+    if (!current) return jsonResponse({ error: 'יש להתחבר לפני ביצוע הזמנה.' }, 401);
     const body = JSON.parse(String(init?.body || '{}')) as {
       date: string;
       start_time: string;
@@ -354,9 +356,9 @@ export async function handleStaticDemoApi(path: string, init?: RequestInit): Pro
       guests_count?: number;
       accepted_rules?: boolean;
     };
-    if (!body.accepted_rules) return jsonResponse({ error: 'Please accept the house rules.' }, 400);
+    if (!body.accepted_rules) return jsonResponse({ error: 'יש לאשר את תקנון מועדון הדיירים.' }, 400);
     if (body.end_time <= body.start_time) {
-      return jsonResponse({ error: 'End time must be after start time.' }, 400);
+      return jsonResponse({ error: 'שעת הסיום חייבת להיות אחרי שעת ההתחלה.' }, 400);
     }
 
     const startIso = `${body.date}T${body.start_time}:00.000Z`;
@@ -372,7 +374,7 @@ export async function handleStaticDemoApi(path: string, init?: RequestInit): Pro
       const exE = new Date(ex.end_iso).getTime();
       if (sMs - bufBefore < exE && eMs + bufAfter > exS) {
         return jsonResponse(
-          { error: `Conflicts with existing booking (${ex.start_time}–${ex.end_time}).` },
+          { error: `השעות מתנגשות עם הזמנה קיימת (${ex.start_time}–${ex.end_time}).` },
           409
         );
       }
@@ -388,7 +390,9 @@ export async function handleStaticDemoApi(path: string, init?: RequestInit): Pro
       ).length;
       if (count >= db.settings.max_bookings_per_apt_month) {
         return jsonResponse(
-          { error: `Apartment ${current.apartment} reached the monthly limit of ${db.settings.max_bookings_per_apt_month} bookings.` },
+          {
+            error: `דירה ${current.apartment} הגיעה למכסה החודשית של ${db.settings.max_bookings_per_apt_month} הזמנות.`,
+          },
           409
         );
       }
@@ -407,7 +411,7 @@ export async function handleStaticDemoApi(path: string, init?: RequestInit): Pro
       end_time: body.end_time,
       start_iso: startIso,
       end_iso: endIso,
-      event_title: (body.event_title || 'Private Gathering').slice(0, 80),
+      event_title: (body.event_title || 'אירוע פרטי').slice(0, 80),
       guests_count: Number(body.guests_count || 10),
       status,
       nuki_auth_id: status === 'confirmed' && mode !== 'disabled' ? `demo-auth-${Date.now()}` : '',
@@ -436,12 +440,12 @@ export async function handleStaticDemoApi(path: string, init?: RequestInit): Pro
   // --- SINGLE BOOKING PHOTOS ---
   const photosMatch = /^\/api\/bookings\/([^/]+)\/photos$/.exec(pathname);
   if (photosMatch) {
-    if (!current) return jsonResponse({ error: 'Please sign in first.' }, 401);
+    if (!current) return jsonResponse({ error: 'יש להתחבר תחילה.' }, 401);
     const bookingId = decodeURIComponent(photosMatch[1]);
     const booking = db.bookings.find((b) => b.booking_id === bookingId);
-    if (!booking) return jsonResponse({ error: 'Booking not found' }, 404);
+    if (!booking) return jsonResponse({ error: 'ההזמנה לא נמצאה.' }, 404);
     if (current.role !== 'admin' && booking.resident_id !== current.resident_id) {
-      return jsonResponse({ error: 'Forbidden' }, 403);
+      return jsonResponse({ error: 'אין הרשאה להזמנה זו.' }, 403);
     }
 
     if (method === 'GET') {
@@ -460,10 +464,10 @@ export async function handleStaticDemoApi(path: string, init?: RequestInit): Pro
       const checkpointId = String(fd.get('checkpoint_id') || '');
       const stage = String(fd.get('stage') || 'before') as PhotoStage;
       const residentNote = String(fd.get('resident_note') || '');
-      if (!(file instanceof File)) return jsonResponse({ error: 'No image uploaded' }, 400);
+      if (!(file instanceof File)) return jsonResponse({ error: 'לא נבחרה תמונה.' }, 400);
 
       const cp = db.checkpoints.find((c) => c.checkpoint_id === checkpointId);
-      if (!cp) return jsonResponse({ error: 'Invalid checkpoint' }, 400);
+      if (!cp) return jsonResponse({ error: 'נקודת צילום לא תקינה.' }, 400);
 
       const dataUrl = await fileToDataUrl(file);
       const photoId = `PHO-${Math.random().toString(16).slice(2, 8).toUpperCase()}`;
@@ -501,14 +505,14 @@ export async function handleStaticDemoApi(path: string, init?: RequestInit): Pro
   // --- SINGLE BOOKING APPROVE/REJECT/DELETE ---
   const singleBookingMatch = /^\/api\/bookings\/([^/]+)$/.exec(pathname);
   if (singleBookingMatch) {
-    if (!current) return jsonResponse({ error: 'Unauthorized' }, 401);
+    if (!current) return jsonResponse({ error: 'נדרשת התחברות.' }, 401);
     const bookingId = decodeURIComponent(singleBookingMatch[1]);
     const booking = db.bookings.find((b) => b.booking_id === bookingId);
-    if (!booking) return jsonResponse({ error: 'Booking not found' }, 404);
+    if (!booking) return jsonResponse({ error: 'ההזמנה לא נמצאה.' }, 404);
 
     if (method === 'DELETE') {
       if (current.role !== 'admin' && booking.resident_id !== current.resident_id) {
-        return jsonResponse({ error: 'Forbidden' }, 403);
+        return jsonResponse({ error: 'אין הרשאה.' }, 403);
       }
       booking.status = 'cancelled';
       if (booking.nuki_status === 'issued') booking.nuki_status = 'revoked';
@@ -517,7 +521,7 @@ export async function handleStaticDemoApi(path: string, init?: RequestInit): Pro
     }
 
     if (method === 'PATCH') {
-      if (current.role !== 'admin') return jsonResponse({ error: 'Admin required' }, 403);
+      if (current.role !== 'admin') return jsonResponse({ error: 'נדרשת הרשאת ועד הבית.' }, 403);
       const body = JSON.parse(String(init?.body || '{}')) as { action: 'approve' | 'reject' };
       if (body.action === 'reject') {
         booking.status = 'rejected';
@@ -539,13 +543,13 @@ export async function handleStaticDemoApi(path: string, init?: RequestInit): Pro
   // --- PHOTO REVIEW ---
   const photoReviewMatch = /^\/api\/photos\/([^/]+)$/.exec(pathname);
   if (photoReviewMatch && method === 'PATCH') {
-    if (!current || current.role !== 'admin') return jsonResponse({ error: 'Admin required' }, 403);
+    if (!current || current.role !== 'admin') return jsonResponse({ error: 'נדרשת הרשאת ועד הבית.' }, 403);
     const photoId = decodeURIComponent(photoReviewMatch[1]);
     const body = JSON.parse(String(init?.body || '{}')) as {
       admin_review_status: InspectionPhoto['admin_review_status'];
     };
     const photo = db.photos.find((p) => p.photo_id === photoId);
-    if (!photo) return jsonResponse({ error: 'Photo not found' }, 404);
+    if (!photo) return jsonResponse({ error: 'הצילום לא נמצא.' }, 404);
     photo.admin_review_status = body.admin_review_status;
     saveDb(db);
     return jsonResponse({ ok: true, photo });
@@ -555,7 +559,7 @@ export async function handleStaticDemoApi(path: string, init?: RequestInit): Pro
   if (pathname === '/api/checkpoints') {
     if (method === 'GET') return jsonResponse({ checkpoints: db.checkpoints });
     if (method === 'PUT') {
-      if (!current || current.role !== 'admin') return jsonResponse({ error: 'Admin required' }, 403);
+      if (!current || current.role !== 'admin') return jsonResponse({ error: 'נדרשת הרשאת ועד הבית.' }, 403);
       const body = JSON.parse(String(init?.body || '{}')) as { checkpoints: PhotoCheckpoint[] };
       db.checkpoints = body.checkpoints;
       saveDb(db);
@@ -566,7 +570,10 @@ export async function handleStaticDemoApi(path: string, init?: RequestInit): Pro
   // --- ADMIN OVERVIEW ---
   if (pathname === '/api/admin/overview') {
     if (!current || current.role !== 'admin') {
-      return jsonResponse({ error: 'Committee admin access required. Sign in as admin@oakwood.house.' }, 403);
+      return jsonResponse(
+        { error: 'נדרשת גישת ועד הבית. התחברו באמצעות admin@oakwood.house.' },
+        403
+      );
     }
     if (method === 'GET') {
       return jsonResponse({
@@ -582,13 +589,13 @@ export async function handleStaticDemoApi(path: string, init?: RequestInit): Pro
           configured: false,
           mockMode: true,
           smartlockId: 'DEMO-LOCK-01',
-          name: 'Club Room Door (GitHub Pages Simulator)',
+          name: 'דלת מועדון הדיירים (סימולטור Nuki)',
           online: true,
           batteryCharge: 88,
           batteryCritical: false,
           keypadPaired: true,
           activeAuthCount: db.bookings.filter((b) => b.nuki_status === 'issued').length,
-          stateName: 'Locked',
+          stateName: 'נעול',
         },
       });
     }

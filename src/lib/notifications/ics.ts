@@ -20,28 +20,28 @@ export function buildBookingIcs(
   settings: BuildingSettings,
   appUrl: string
 ): string {
-  const summary = `${settings.building_name} Club Room — ${booking.event_title || `Apt ${booking.apartment}`}`;
+  const summary = `מועדון הדיירים (${settings.building_name}) — ${booking.event_title || `דירה ${booking.apartment}`}`;
   const wizardBefore = `${appUrl}/bookings/${booking.booking_id}/wizard/before`;
   const wizardAfter = `${appUrl}/bookings/${booking.booking_id}/wizard/after`;
   const accessNote =
     booking.nuki_auth_type === 'keypad_pin' && booking.nuki_access_code
-      ? `Door Keypad PIN: ${booking.nuki_access_code} (active ${settings.buffer_before_minutes}m before to ${settings.buffer_after_minutes}m after)`
+      ? `קוד כניסה לקודן Nuki: ${booking.nuki_access_code} (פעיל ${settings.buffer_before_minutes} דק׳ לפני ועד ${settings.buffer_after_minutes} דק׳ אחרי)`
       : booking.nuki_auth_type === 'app_invite'
-        ? 'Nuki App Invite will be sent to your email.'
-        : 'See building committee for door access.';
+        ? 'הזמנה זמנית לאפליקציית Nuki תישלח למייל.'
+        : 'לפרטי כניסה פנו לועד הבית.';
 
   const description = [
-    `Booking ID: ${booking.booking_id}`,
-    `Apartment: ${booking.apartment}`,
+    `מזהה הזמנה: ${booking.booking_id}`,
+    `דירה: ${booking.apartment}`,
     accessNote,
-    `Check-In Photo Wizard: ${wizardBefore}`,
-    `Check-Out Photo Wizard: ${wizardAfter}`,
+    `אשף צילומי כניסה (לפני): ${wizardBefore}`,
+    `אשף צילומי יציאה (אחרי): ${wizardAfter}`,
   ].join('\n');
 
   return [
     'BEGIN:VCALENDAR',
     'VERSION:2.0',
-    'PRODID:-//ClubRoomBooking//EN',
+    'PRODID:-//ClubRoomBooking//HE',
     'CALSCALE:GREGORIAN',
     'METHOD:PUBLISH',
     'BEGIN:VEVENT',
@@ -50,7 +50,7 @@ export function buildBookingIcs(
     `DTSTART:${formatIcsDate(booking.start_iso)}`,
     `DTEND:${formatIcsDate(booking.end_iso)}`,
     `SUMMARY:${escapeIcsText(summary)}`,
-    `LOCATION:${escapeIcsText(`${settings.building_name} Club Room`)}`,
+    `LOCATION:${escapeIcsText(`מועדון הדיירים — ${settings.building_name}`)}`,
     `DESCRIPTION:${escapeIcsText(description)}`,
     'END:VEVENT',
     'END:VCALENDAR',

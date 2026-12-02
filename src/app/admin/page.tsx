@@ -27,6 +27,16 @@ import type {
 } from '@/lib/types';
 import type { NukiLockHealth } from '@/lib/nuki/client';
 import { apiFetch, resolvePhotoSrc } from '@/lib/client/api';
+import {
+  BOOKING_STATUS_HE,
+  NUKI_MODE_HE,
+  NUKI_STATUS_HE,
+  PHOTO_STATUS_HE,
+  RESIDENT_STATUS_HE,
+  REVIEW_STATUS_HE,
+  ROLE_HE,
+  STAGE_HE,
+} from '@/lib/i18n/he';
 
 type AdminTab = 'overview' | 'inspections' | 'checkpoints' | 'settings' | 'residents';
 
@@ -49,12 +59,10 @@ export default function AdminDashboardPage() {
   const [toast, setToast] = useState('');
   const [busy, setBusy] = useState(false);
 
-  // Editable states
   const [editCheckpoints, setEditCheckpoints] = useState<PhotoCheckpoint[]>([]);
   const [editSettings, setEditSettings] = useState<BuildingSettings | null>(null);
   const [selectedBookingId, setSelectedBookingId] = useState<string>('');
 
-  // New resident form
   const [newResName, setNewResName] = useState('');
   const [newResApt, setNewResApt] = useState('');
   const [newResEmail, setNewResEmail] = useState('');
@@ -66,7 +74,7 @@ export default function AdminDashboardPage() {
       const res = await apiFetch('/api/admin/overview', { cache: 'no-store' });
       const json = await res.json();
       if (!res.ok) {
-        setError(json.error || 'Committee admin access required.');
+        setError(json.error || 'נדרשת הרשאת ועד הבית.');
         return;
       }
       setData(json);
@@ -76,7 +84,7 @@ export default function AdminDashboardPage() {
         setSelectedBookingId(json.bookings[0].booking_id);
       }
     } catch {
-      setError('Failed to load admin dashboard.');
+      setError('טעינת מסך ועד הבית נכשלה.');
     }
   }, [selectedBookingId]);
 
@@ -101,7 +109,7 @@ export default function AdminDashboardPage() {
         body: JSON.stringify({ action }),
       });
       if (res.ok) {
-        showToast(action === 'approve' ? 'Booking approved & Nuki key processed.' : 'Booking rejected.');
+        showToast(action === 'approve' ? 'ההזמנה אושרה ומפתח Nuki הונפק.' : 'ההזמנה נדחתה.');
         await load();
       }
     } finally {
@@ -115,10 +123,10 @@ export default function AdminDashboardPage() {
       const res = await apiFetch(`/api/admin/retry-key/${bookingId}`, { method: 'POST' });
       const json = await res.json();
       if (res.ok) {
-        showToast('Nuki key re-provisioned and sent to resident.');
+        showToast('מפתח Nuki הונפק מחדש ונשלח לדייר.');
         await load();
       } else {
-        showToast(`Retry failed: ${json.error}`);
+        showToast(`ניסיון חוזר נכשל: ${json.error}`);
       }
     } finally {
       setBusy(false);
@@ -133,7 +141,7 @@ export default function AdminDashboardPage() {
       if (res.ok) {
         const s = json.summary;
         showToast(
-          `Sync complete: ${s.scheduledInvitesIssued} invites, ${s.postBookingRemindersSent} post-booking reminders, ${s.overduePhotosFlagged} overdue flags, ${s.expiredNukiCleanedUp} Nuki keys cleaned.`
+          `הסנכרון הושלם: ${s.scheduledInvitesIssued} הזמנות Nuki, ${s.postBookingRemindersSent} תזכורות יציאה, ${s.overduePhotosFlagged} התראות איחור, ${s.expiredNukiCleanedUp} קודים ישנים נוקו.`
         );
         await load();
       }
@@ -151,11 +159,11 @@ export default function AdminDashboardPage() {
         body: JSON.stringify({ checkpoints: editCheckpoints }),
       });
       if (res.ok) {
-        showToast('Photo Wizard checkpoints saved.');
+        showToast('נקודות הצילום של האשף נשמרו בהצלחה.');
         await load();
       } else {
         const json = await res.json();
-        showToast(json.error || 'Could not save checkpoints.');
+        showToast(json.error || 'שמירת נקודות הצילום נכשלה.');
       }
     } finally {
       setBusy(false);
@@ -173,7 +181,7 @@ export default function AdminDashboardPage() {
         body: JSON.stringify({ type: 'settings', settings: editSettings }),
       });
       if (res.ok) {
-        showToast('Building rules & Nuki settings updated.');
+        showToast('תקנון הבניין והגדרות Nuki עודכנו.');
         await load();
       }
     } finally {
@@ -208,7 +216,7 @@ export default function AdminDashboardPage() {
         setNewResApt('');
         setNewResEmail('');
         setNewResPhone('');
-        showToast('Resident added to directory.');
+        showToast('הדייר נוסף לרשימת הבניין.');
         await load();
       }
     } finally {
@@ -230,7 +238,7 @@ export default function AdminDashboardPage() {
       <div className="card stack-md" style={{ maxWidth: 460, margin: '36px auto', textAlign: 'center' }}>
         <div className="alert alert-error">{error}</div>
         <Link href="/login" className="btn btn-primary">
-          Sign in as Committee Admin
+          התחברות כוועד הבית
         </Link>
       </div>
     );
@@ -239,7 +247,7 @@ export default function AdminDashboardPage() {
   if (!data || !editSettings) {
     return (
       <div className="card" style={{ textAlign: 'center', padding: 48, color: 'var(--ink-muted)' }}>
-        Loading committee dashboard...
+        טוען את לוח ועד הבית...
       </div>
     );
   }
@@ -254,14 +262,14 @@ export default function AdminDashboardPage() {
     <div className="stack-lg">
       <div className="page-header">
         <div>
-          <h1 className="page-title">Committee Console</h1>
+          <h1 className="page-title">ניהול ועד הבית</h1>
           <p className="page-subtitle">
-            Manage approvals, Nuki smart lock health, Before/After photo reviews, and configurable spots.
+            ניהול אישורים, תקינות מנעול Nuki, בדיקת צילומי לפני/אחרי והגדרת נקודות צילום.
           </p>
         </div>
         <div className="row">
           <button type="button" className="btn btn-secondary btn-sm" disabled={busy} onClick={handleRunCron}>
-            <Play size={14} /> Run Sync &amp; Reminders
+            <Play size={14} /> הרץ סנכרון ותזכורות
           </button>
           {data.spreadsheetUrl && (
             <a
@@ -270,7 +278,7 @@ export default function AdminDashboardPage() {
               rel="noreferrer"
               className="btn btn-primary btn-sm"
             >
-              <ExternalLink size={14} /> Open Google Sheet
+              <ExternalLink size={14} /> פתיחת Google Sheet
             </a>
           )}
         </div>
@@ -289,14 +297,14 @@ export default function AdminDashboardPage() {
           <div>
             <div style={{ fontWeight: 700, fontSize: 15 }}>
               {data.lockHealth.name}{' '}
-              <span className="badge badge-neutral" style={{ marginLeft: 6 }}>
-                Mode: {data.settings.nuki_mode.replace('_', ' ')}
+              <span className="badge badge-neutral" style={{ marginRight: 6 }}>
+                מצב: {NUKI_MODE_HE[data.settings.nuki_mode]}
               </span>
             </div>
             <div style={{ fontSize: 13, color: 'var(--ink-muted)', marginTop: 2 }}>
-              {data.lockHealth.online ? 'Online' : 'Offline'} · {data.lockHealth.stateName} ·{' '}
-              {data.lockHealth.activeAuthCount} active lock entries
-              {data.lockHealth.keypadPaired ? ' · Keypad paired' : ' · App invite only'}
+              {data.lockHealth.online ? 'מחובר' : 'לא מחובר'} · {data.lockHealth.stateName} ·{' '}
+              {data.lockHealth.activeAuthCount} הרשאות פעילות במנעול
+              {data.lockHealth.keypadPaired ? ' · קודן מחובר' : ' · הזמנת אפליקציה בלבד'}
             </div>
           </div>
         </div>
@@ -313,11 +321,11 @@ export default function AdminDashboardPage() {
       <div className="tabs" role="tablist">
         {(
           [
-            ['overview', `Overview (${pendingBookings.length} pending)`],
-            ['inspections', `Photo Inspections (${overdueBookings.length} overdue)`],
-            ['checkpoints', `Photo Spots (${editCheckpoints.length})`],
-            ['settings', 'Rules & Nuki'],
-            ['residents', `Residents (${data.residents.length})`],
+            ['overview', `סקירה ואישורים (${pendingBookings.length})`],
+            ['inspections', `בדיקת צילומים (${overdueBookings.length} באיחור)`],
+            ['checkpoints', `נקודות צילום (${editCheckpoints.length})`],
+            ['settings', 'חוקים ו-Nuki'],
+            ['residents', `דיירים (${data.residents.length})`],
           ] as Array<[AdminTab, string]>
         ).map(([key, label]) => (
           <button
@@ -336,15 +344,15 @@ export default function AdminDashboardPage() {
         <div className="stack-md">
           {pendingBookings.length > 0 && (
             <section className="card stack-md">
-              <h2 style={{ margin: 0, fontSize: 18 }}>Pending Approvals</h2>
+              <h2 style={{ margin: 0, fontSize: 18 }}>ממתינות לאישור ועד הבית</h2>
               {pendingBookings.map((b) => (
                 <div key={b.booking_id} className="card-subtle row-between">
                   <div>
                     <div style={{ fontWeight: 700 }}>
-                      Apt {b.apartment} · {b.resident_name}
+                      דירה {b.apartment} · {b.resident_name}
                     </div>
-                    <div className="mono" style={{ fontSize: 13, color: 'var(--ink-muted)' }}>
-                      {b.date} · {b.start_time}–{b.end_time} · {b.guests_count} guests
+                    <div className="mono ltr" style={{ fontSize: 13, color: 'var(--ink-muted)' }}>
+                      {b.date} · {b.start_time}–{b.end_time}
                     </div>
                   </div>
                   <div className="row">
@@ -354,7 +362,7 @@ export default function AdminDashboardPage() {
                       disabled={busy}
                       onClick={() => handleDecision(b.booking_id, 'approve')}
                     >
-                      <Check size={14} /> Approve
+                      <Check size={14} /> אישור
                     </button>
                     <button
                       type="button"
@@ -362,7 +370,7 @@ export default function AdminDashboardPage() {
                       disabled={busy}
                       onClick={() => handleDecision(b.booking_id, 'reject')}
                     >
-                      <X size={14} /> Reject
+                      <X size={14} /> דחייה
                     </button>
                   </div>
                 </div>
@@ -373,13 +381,13 @@ export default function AdminDashboardPage() {
           {failedNukiBookings.length > 0 && (
             <section className="card stack-md">
               <h2 style={{ margin: 0, fontSize: 18, color: 'var(--danger)' }}>
-                <ShieldAlert size={18} style={{ verticalAlign: 'text-bottom', marginRight: 6 }} />
-                Nuki Key Provisioning Retries Needed
+                <ShieldAlert size={18} style={{ verticalAlign: 'text-bottom', marginLeft: 6 }} />
+                הנפקות מפתח Nuki שדורשות ניסיון חוזר
               </h2>
               {failedNukiBookings.map((b) => (
                 <div key={b.booking_id} className="card-subtle row-between">
                   <div>
-                    <strong>Apt {b.apartment}</strong> · {b.date} ({b.start_time}–{b.end_time})
+                    <strong>דירה {b.apartment}</strong> · <span className="ltr">{b.date} ({b.start_time}–{b.end_time})</span>
                   </div>
                   <button
                     type="button"
@@ -387,7 +395,7 @@ export default function AdminDashboardPage() {
                     disabled={busy}
                     onClick={() => handleRetryNuki(b.booking_id)}
                   >
-                    <RefreshCw size={14} /> Retry Nuki Key
+                    <RefreshCw size={14} /> הנפק קוד מחדש
                   </button>
                 </div>
               ))}
@@ -395,20 +403,22 @@ export default function AdminDashboardPage() {
           )}
 
           <section className="card stack-md">
-            <h2 style={{ margin: 0, fontSize: 18 }}>All Reservations</h2>
+            <h2 style={{ margin: 0, fontSize: 18 }}>כל ההזמנות</h2>
             <div className="stack-sm">
               {data.bookings.map((b) => (
                 <div key={b.booking_id} className="card-subtle row-between">
                   <div>
                     <div className="row" style={{ gap: 8 }}>
-                      <strong>Apt {b.apartment}</strong>
+                      <strong>דירה {b.apartment}</strong>
                       <span>{b.resident_name}</span>
-                      <span className={`badge badge-${b.status}`}>{b.status}</span>
+                      <span className={`badge badge-${b.status}`}>{BOOKING_STATUS_HE[b.status]}</span>
                     </div>
-                    <div className="mono" style={{ fontSize: 12.5, color: 'var(--ink-muted)', marginTop: 3 }}>
-                      {b.date} · {b.start_time}–{b.end_time} · Nuki: {b.nuki_status}
-                      {b.nuki_access_code ? ` (${b.nuki_access_code})` : ''} · Photos: Before{' '}
-                      {b.before_photos_status} / After {b.after_photos_status}
+                    <div style={{ fontSize: 12.5, color: 'var(--ink-muted)', marginTop: 4 }}>
+                      <span className="mono ltr">{b.date} · {b.start_time}–{b.end_time}</span> · Nuki:{' '}
+                      {NUKI_STATUS_HE[b.nuki_status]}
+                      {b.nuki_access_code ? <span className="mono ltr"> ({b.nuki_access_code})</span> : ''} ·
+                      צילומים: כניסה ({PHOTO_STATUS_HE[b.before_photos_status]}) / יציאה (
+                      {PHOTO_STATUS_HE[b.after_photos_status]})
                     </div>
                   </div>
                   <button
@@ -419,7 +429,7 @@ export default function AdminDashboardPage() {
                       setTab('inspections');
                     }}
                   >
-                    <Camera size={14} /> Inspect Photos
+                    <Camera size={14} /> בדיקת צילומים
                   </button>
                 </div>
               ))}
@@ -433,7 +443,7 @@ export default function AdminDashboardPage() {
         <div className="stack-md">
           <div className="card stack-md">
             <div className="row-between">
-              <h2 style={{ margin: 0, fontSize: 18 }}>In-App Before vs. After Inspection</h2>
+              <h2 style={{ margin: 0, fontSize: 18 }}>השוואת צילומי לפני ואחרי (בתוך האפליקציה)</h2>
               <select
                 className="select"
                 style={{ maxWidth: 320 }}
@@ -442,7 +452,7 @@ export default function AdminDashboardPage() {
               >
                 {data.bookings.map((b) => (
                   <option key={b.booking_id} value={b.booking_id}>
-                    {b.date} · Apt {b.apartment} ({b.resident_name})
+                    {b.date} · דירה {b.apartment} ({b.resident_name})
                   </option>
                 ))}
               </select>
@@ -451,20 +461,20 @@ export default function AdminDashboardPage() {
             {selectedBooking && (
               <div className="row" style={{ fontSize: 13 }}>
                 <span>
-                  Before:{' '}
+                  לפני:{' '}
                   <span className={`badge badge-${selectedBooking.before_photos_status}`}>
-                    {selectedBooking.before_photos_status.replace('_', ' ')}
+                    {PHOTO_STATUS_HE[selectedBooking.before_photos_status]}
                   </span>
                 </span>
                 <span>
-                  After:{' '}
+                  אחרי:{' '}
                   <span className={`badge badge-${selectedBooking.after_photos_status}`}>
-                    {selectedBooking.after_photos_status.replace('_', ' ')}
+                    {PHOTO_STATUS_HE[selectedBooking.after_photos_status]}
                   </span>
                 </span>
                 <span>
-                  Post-booking reminder:{' '}
-                  <strong>{selectedBooking.post_booking_reminder_sent ? 'Sent' : 'Pending'}</strong>
+                  תזכורת סיום אירוע:{' '}
+                  <strong>{selectedBooking.post_booking_reminder_sent ? 'נשלחה' : 'ממתינה'}</strong>
                 </span>
               </div>
             )}
@@ -480,7 +490,7 @@ export default function AdminDashboardPage() {
                 <div key={cp.checkpoint_id} className="card-subtle stack-sm">
                   <div className="row-between">
                     <strong>{cp.label}</strong>
-                    <span className="badge badge-neutral">{cp.stage}</span>
+                    <span className="badge badge-neutral">{STAGE_HE[cp.stage]}</span>
                   </div>
                   <div className="compare-grid">
                     {(['before', 'after'] as const).map((st) => {
@@ -488,12 +498,12 @@ export default function AdminDashboardPage() {
                       return (
                         <div key={st} className="stack-sm">
                           <div className="row-between" style={{ fontSize: 12.5 }}>
-                            <strong style={{ textTransform: 'uppercase', color: 'var(--ink-muted)' }}>
-                              {st}
+                            <strong style={{ color: 'var(--ink-muted)' }}>
+                              {st === 'before' ? 'כניסה (לפני)' : 'יציאה (אחרי)'}
                             </strong>
                             {ph && (
                               <span className={`badge badge-${ph.admin_review_status}`}>
-                                {ph.admin_review_status.replace('_', ' ')}
+                                {REVIEW_STATUS_HE[ph.admin_review_status]}
                               </span>
                             )}
                           </div>
@@ -502,12 +512,12 @@ export default function AdminDashboardPage() {
                               <div className="photo-frame">
                                 <img
                                   src={resolvePhotoSrc(ph.photo_id)}
-                                  alt={`${st} ${cp.label}`}
+                                  alt={`${st === 'before' ? 'לפני' : 'אחרי'} - ${cp.label}`}
                                 />
                               </div>
                               {ph.resident_note && (
                                 <div className="alert alert-warn" style={{ padding: '8px 10px' }}>
-                                  Resident note: {ph.resident_note}
+                                  הערת הדייר/ת: {ph.resident_note}
                                 </div>
                               )}
                               <div className="row">
@@ -516,14 +526,14 @@ export default function AdminDashboardPage() {
                                   className="btn btn-secondary btn-sm"
                                   onClick={() => handlePhotoVerdict(ph.photo_id, 'ok')}
                                 >
-                                  <Check size={13} /> Mark OK
+                                  <Check size={13} /> סמן כתקין
                                 </button>
                                 <button
                                   type="button"
                                   className="btn btn-danger btn-sm"
                                   onClick={() => handlePhotoVerdict(ph.photo_id, 'issue_flagged')}
                                 >
-                                  Flag Issue
+                                  דווח על בעיה
                                 </button>
                               </div>
                             </>
@@ -532,7 +542,7 @@ export default function AdminDashboardPage() {
                               className="photo-frame"
                               style={{ color: 'var(--ink-soft)', fontSize: 13 }}
                             >
-                              Not uploaded yet
+                              טרם הועלה צילום
                             </div>
                           )}
                         </div>
@@ -551,9 +561,9 @@ export default function AdminDashboardPage() {
         <div className="card stack-md">
           <div className="row-between">
             <div>
-              <h2 style={{ margin: 0, fontSize: 18 }}>Configurable Photo Wizard Spots</h2>
+              <h2 style={{ margin: 0, fontSize: 18 }}>הגדרת נקודות הצילום באשף</h2>
               <p className="page-subtitle">
-                Customize the exact places residents are guided to photograph before and after their event.
+                התאימו אישית את המקומות שהדיירים מתבקשים לצלם בכניסה וביציאה מהמועדון.
               </p>
             </div>
             <div className="row">
@@ -565,8 +575,8 @@ export default function AdminDashboardPage() {
                     ...prev,
                     {
                       checkpoint_id: `CHK-${Date.now().toString().slice(-4)}`,
-                      label: 'New Area',
-                      instructions: 'Capture a clear photo of this area.',
+                      label: 'אזור חדש',
+                      instructions: 'צלמו תמונה ברורה של האזור.',
                       example_photo_url: '',
                       stage: 'both',
                       required: true,
@@ -576,7 +586,7 @@ export default function AdminDashboardPage() {
                   ])
                 }
               >
-                <Plus size={14} /> Add Spot
+                <Plus size={14} /> הוסף נקודה
               </button>
               <button
                 type="button"
@@ -584,7 +594,7 @@ export default function AdminDashboardPage() {
                 disabled={busy}
                 onClick={handleSaveCheckpoints}
               >
-                <Save size={14} /> Save Checkpoints
+                <Save size={14} /> שמור שינויים
               </button>
             </div>
           </div>
@@ -594,7 +604,7 @@ export default function AdminDashboardPage() {
               <div key={cp.checkpoint_id} className="card-subtle stack-sm">
                 <div className="form-grid-2">
                   <div className="field">
-                    <label className="label">Spot Name</label>
+                    <label className="label">שם המקום / הנקודה</label>
                     <input
                       className="input"
                       value={cp.label}
@@ -607,7 +617,7 @@ export default function AdminDashboardPage() {
                     />
                   </div>
                   <div className="field">
-                    <label className="label">When to Ask</label>
+                    <label className="label">מתי לבקש צילום</label>
                     <select
                       className="select"
                       value={cp.stage}
@@ -618,16 +628,16 @@ export default function AdminDashboardPage() {
                         );
                       }}
                     >
-                      <option value="both">Both Before &amp; After</option>
-                      <option value="before">Check-In (Before) only</option>
-                      <option value="after">Check-Out (After) only</option>
-                      <option value="booking">Ordering Form attachment</option>
+                      <option value="both">כניסה ויציאה (לפני ואחרי)</option>
+                      <option value="before">כניסה (לפני) בלבד</option>
+                      <option value="after">יציאה (אחרי) בלבד</option>
+                      <option value="booking">צירוף בטופס ההזמנה</option>
                     </select>
                   </div>
                 </div>
 
                 <div className="field">
-                  <label className="label">Wizard Guidance Prompt</label>
+                  <label className="label">הנחיה קצרה לדייר/ת באשף</label>
                   <input
                     className="input"
                     value={cp.instructions}
@@ -652,7 +662,7 @@ export default function AdminDashboardPage() {
                           )
                         }
                       />
-                      <span>Required</span>
+                      <span>חובה</span>
                     </label>
                     <label className="row" style={{ fontSize: 13, cursor: 'pointer' }}>
                       <input
@@ -664,7 +674,7 @@ export default function AdminDashboardPage() {
                           )
                         }
                       />
-                      <span>Active</span>
+                      <span>פעיל</span>
                     </label>
                   </div>
 
@@ -675,7 +685,7 @@ export default function AdminDashboardPage() {
                       setEditCheckpoints((list) => list.filter((_, i) => i !== idx))
                     }
                   >
-                    <Trash2 size={13} /> Remove
+                    <Trash2 size={13} /> הסר
                   </button>
                 </div>
               </div>
@@ -687,11 +697,11 @@ export default function AdminDashboardPage() {
       {/* TAB 4: BUILDING RULES & NUKI MODE */}
       {tab === 'settings' && (
         <form onSubmit={handleSaveSettings} className="card stack-md">
-          <h2 style={{ margin: 0, fontSize: 18 }}>Building Rules, Reminders &amp; Nuki Mode</h2>
+          <h2 style={{ margin: 0, fontSize: 18 }}>חוקי הבניין, תזכורות ומצב Nuki</h2>
 
           <div className="form-grid-2">
             <div className="field">
-              <label className="label">Building Name</label>
+              <label className="label">שם הבניין</label>
               <input
                 className="input"
                 value={editSettings.building_name}
@@ -702,7 +712,7 @@ export default function AdminDashboardPage() {
             </div>
 
             <div className="field">
-              <label className="label">Nuki Temporary Key Mode</label>
+              <label className="label">שיטת הנפקת מפתח Nuki</label>
               <select
                 className="select"
                 value={editSettings.nuki_mode}
@@ -713,16 +723,16 @@ export default function AdminDashboardPage() {
                   })
                 }
               >
-                <option value="keypad_pin">Nuki Keypad 6-Digit PIN (Recommended)</option>
-                <option value="app_invite">Nuki App Invite (No Keypad)</option>
-                <option value="disabled">Disabled</option>
+                <option value="keypad_pin">קודן Nuki — קוד 6 ספרות (מומלץ)</option>
+                <option value="app_invite">הזמנה לאפליקציית Nuki (ללא קודן)</option>
+                <option value="disabled">ללא אינטגרציית Nuki</option>
               </select>
             </div>
           </div>
 
           <div className="form-grid-2">
             <div className="field">
-              <label className="label">Max Bookings / Apartment / Month</label>
+              <label className="label">מכסת הזמנות חודשית לדירה</label>
               <input
                 type="number"
                 className="input"
@@ -737,7 +747,7 @@ export default function AdminDashboardPage() {
             </div>
 
             <div className="field">
-              <label className="label">Post-Booking Reminder Offset (minutes after end)</label>
+              <label className="label">תזכורת סיום אירוע (דקות אחרי סיום)</label>
               <input
                 type="number"
                 className="input"
@@ -761,7 +771,7 @@ export default function AdminDashboardPage() {
                   setEditSettings({ ...editSettings, require_admin_approval: e.target.checked })
                 }
               />
-              <span>Require manual committee approval before confirming</span>
+              <span>דרוש אישור ידני של ועד הבית לפני אישור הזמנה</span>
             </label>
 
             <label className="row" style={{ fontSize: 14, cursor: 'pointer' }}>
@@ -775,12 +785,12 @@ export default function AdminDashboardPage() {
                   })
                 }
               />
-              <span>Show apartment numbers on public calendar</span>
+              <span>הצג מספרי דירות בלוח השנה הציבורי</span>
             </label>
           </div>
 
           <div className="field">
-            <label className="label">House Rules Shown on Ordering Form</label>
+            <label className="label">תקנון המועדון המוצג בטופס ההזמנה</label>
             <textarea
               rows={5}
               className="textarea"
@@ -791,7 +801,7 @@ export default function AdminDashboardPage() {
 
           <div>
             <button type="submit" className="btn btn-primary" disabled={busy}>
-              <Save size={15} /> Save Settings
+              <Save size={15} /> שמור הגדרות
             </button>
           </div>
         </form>
@@ -801,33 +811,35 @@ export default function AdminDashboardPage() {
       {tab === 'residents' && (
         <div className="stack-md">
           <form onSubmit={handleAddResident} className="card stack-md">
-            <h2 style={{ margin: 0, fontSize: 18 }}>Add Resident</h2>
+            <h2 style={{ margin: 0, fontSize: 18 }}>הוספת דייר/ת</h2>
             <div className="form-grid-2">
               <input
                 className="input"
-                placeholder="Full Name"
+                placeholder="שם מלא"
                 value={newResName}
                 onChange={(e) => setNewResName(e.target.value)}
                 required
               />
               <input
                 className="input"
-                placeholder="Apartment (e.g. 5A)"
+                placeholder="דירה (למשל 5א)"
                 value={newResApt}
                 onChange={(e) => setNewResApt(e.target.value)}
                 required
               />
               <input
                 className="input"
+                dir="ltr"
                 type="email"
-                placeholder="Email"
+                placeholder="email@example.com"
                 value={newResEmail}
                 onChange={(e) => setNewResEmail(e.target.value)}
                 required
               />
               <input
                 className="input"
-                placeholder="Phone (+97250...)"
+                dir="ltr"
+                placeholder="+97250..."
                 value={newResPhone}
                 onChange={(e) => setNewResPhone(e.target.value)}
                 required
@@ -840,29 +852,29 @@ export default function AdminDashboardPage() {
                 value={newResRole}
                 onChange={(e) => setNewResRole(e.target.value as 'resident' | 'admin')}
               >
-                <option value="resident">Resident</option>
-                <option value="admin">Committee Admin</option>
+                <option value="resident">דייר/ת</option>
+                <option value="admin">ועד הבית</option>
               </select>
               <button type="submit" className="btn btn-primary" disabled={busy}>
-                <Plus size={15} /> Add Resident
+                <Plus size={15} /> הוסף דייר/ת
               </button>
             </div>
           </form>
 
           <div className="card stack-sm">
-            <h2 style={{ margin: 0, fontSize: 18 }}>Registered Directory</h2>
+            <h2 style={{ margin: 0, fontSize: 18 }}>ספר הדיירים</h2>
             {data.residents.map((r) => (
               <div key={r.resident_id} className="card-subtle row-between">
                 <div>
                   <strong>
-                    Apt {r.apartment} · {r.full_name}
+                    דירה {r.apartment} · {r.full_name}
                   </strong>{' '}
-                  <span className="badge badge-neutral">{r.role}</span>
-                  <div style={{ fontSize: 13, color: 'var(--ink-muted)' }}>
+                  <span className="badge badge-neutral">{ROLE_HE[r.role]}</span>
+                  <div className="ltr" style={{ fontSize: 13, color: 'var(--ink-muted)', textAlign: 'right' }}>
                     {r.email} · {r.phone_e164}
                   </div>
                 </div>
-                <span className={`badge badge-${r.status}`}>{r.status}</span>
+                <span className={`badge badge-${r.status}`}>{RESIDENT_STATUS_HE[r.status]}</span>
               </div>
             ))}
           </div>

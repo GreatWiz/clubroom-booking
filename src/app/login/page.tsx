@@ -2,7 +2,7 @@
 
 import React, { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { Mail, ArrowRight, KeyRound, CheckCircle2 } from 'lucide-react';
+import { Mail, ArrowLeft, KeyRound, CheckCircle2 } from 'lucide-react';
 import { apiFetch } from '@/lib/client/api';
 
 export default function LoginPage() {
@@ -39,11 +39,11 @@ export default function LoginPage() {
       });
       const data = await res.json();
       if (!res.ok) {
-        setError(data.error || 'Could not send sign-in code.');
+        setError(data.error || 'לא ניתן לשלוח קוד אימות.');
         return;
       }
       if (!data.challengeToken) {
-        setError(data.message || 'Check your inbox for your sign-in code.');
+        setError(data.message || 'אם הפרטים רשומים במערכת, קוד אימות נשלח אליכם.');
         return;
       }
       setChallengeToken(data.challengeToken);
@@ -51,7 +51,7 @@ export default function LoginPage() {
       setDemoCode(data.demoCode || null);
       setStep('otp');
     } catch {
-      setError('Network error. Please try again.');
+      setError('שגיאת תקשורת. אנא נסו שוב.');
     } finally {
       setBusy(false);
     }
@@ -69,13 +69,13 @@ export default function LoginPage() {
       });
       const data = await res.json();
       if (!res.ok) {
-        setError(data.error || 'Invalid code.');
+        setError(data.error || 'קוד שגוי.');
         return;
       }
       router.push('/');
       router.refresh();
     } catch {
-      setError('Network error. Please try again.');
+      setError('שגיאת תקשורת. אנא נסו שוב.');
     } finally {
       setBusy(false);
     }
@@ -86,12 +86,12 @@ export default function LoginPage() {
       <div className="card stack-md">
         <div>
           <h1 className="page-title" style={{ fontSize: 24 }}>
-            {step === 'identifier' ? 'Resident Sign In' : 'Enter 6-Digit Code'}
+            {step === 'identifier' ? 'כניסת דיירים' : 'הזנת קוד בן 6 ספרות'}
           </h1>
           <p className="page-subtitle">
             {step === 'identifier'
-              ? 'Use your registered apartment email or phone number. No password needed.'
-              : `We sent a 6-digit verification code to ${maskedDest}.`}
+              ? 'התחברו עם המייל או מספר הטלפון הרשום בוועד הבית — ללא צורך בסיסמה.'
+              : `שלחנו קוד אימות בן 6 ספרות אל ${maskedDest}.`}
           </p>
         </div>
 
@@ -101,13 +101,14 @@ export default function LoginPage() {
           <form onSubmit={handleRequestOtp} className="stack-md">
             <div className="field">
               <label htmlFor="identifier-input" className="label">
-                Email or Phone Number
+                אימייל או מספר טלפון
               </label>
               <input
                 id="identifier-input"
                 type="text"
+                dir="ltr"
                 className="input"
-                placeholder="name@email.com or +972501234567"
+                placeholder="name@email.com / +972501234567"
                 value={identifier}
                 onChange={(e) => setIdentifier(e.target.value)}
                 required
@@ -117,14 +118,14 @@ export default function LoginPage() {
 
             <button type="submit" className="btn btn-primary btn-lg btn-full" disabled={busy}>
               <Mail size={17} />
-              {busy ? 'Sending code...' : 'Send Verification Code'}
-              <ArrowRight size={16} />
+              {busy ? 'שולח קוד אימות...' : 'שלח קוד אימות'}
+              <ArrowLeft size={16} />
             </button>
 
             {demoMode && (
               <div className="card-subtle stack-sm" style={{ marginTop: 6 }}>
                 <div style={{ fontSize: 12, fontWeight: 700, color: 'var(--ink-muted)' }}>
-                  DEMO QUICK-FILL ACCOUNTS
+                  חשבונות הדגמה מהירים
                 </div>
                 <div className="row">
                   <button
@@ -132,21 +133,21 @@ export default function LoginPage() {
                     className="btn btn-secondary btn-sm"
                     onClick={() => setIdentifier('dana@oakwood.house')}
                   >
-                    Resident (Apt 4B)
+                    דיירת (דירה 4ב)
                   </button>
                   <button
                     type="button"
                     className="btn btn-secondary btn-sm"
                     onClick={() => setIdentifier('admin@oakwood.house')}
                   >
-                    Committee Admin (Apt 1A)
+                    ועד הבית (דירה 1א)
                   </button>
                   <button
                     type="button"
                     className="btn btn-secondary btn-sm"
                     onClick={() => setIdentifier('+972503333333')}
                   >
-                    Phone Login (Apt 7C)
+                    כניסה בטלפון (דירה 7ג)
                   </button>
                 </div>
               </div>
@@ -156,28 +157,29 @@ export default function LoginPage() {
           <form onSubmit={handleVerifyOtp} className="stack-md">
             {demoCode && (
               <div className="alert alert-info">
-                <strong>Sandbox Code:</strong>{' '}
-                <span className="mono" style={{ fontSize: 16, fontWeight: 700 }}>
+                <strong>קוד הדגמה:</strong>{' '}
+                <span className="mono ltr" style={{ fontSize: 16, fontWeight: 700 }}>
                   {demoCode}
                 </span>{' '}
                 <button
                   type="button"
                   className="btn btn-ghost btn-sm"
-                  style={{ marginLeft: 8, textDecoration: 'underline' }}
+                  style={{ marginRight: 8, textDecoration: 'underline' }}
                   onClick={() => setCode(demoCode)}
                 >
-                  Auto-fill
+                  מלא אוטומטית
                 </button>
               </div>
             )}
 
             <div className="field">
               <label htmlFor="otp-input" className="label">
-                Verification Code
+                קוד אימות
               </label>
               <input
                 id="otp-input"
                 type="text"
+                dir="ltr"
                 inputMode="numeric"
                 maxLength={6}
                 className="input mono"
@@ -196,7 +198,7 @@ export default function LoginPage() {
               disabled={busy || code.length !== 6}
             >
               <CheckCircle2 size={17} />
-              {busy ? 'Verifying...' : 'Verify & Sign In'}
+              {busy ? 'מאמת...' : 'אימות וכניסה'}
             </button>
 
             <button
@@ -208,14 +210,14 @@ export default function LoginPage() {
                 setError('');
               }}
             >
-              Use a different email or phone
+              התחברות עם מייל או טלפון אחר
             </button>
           </form>
         )}
 
         <div className="row" style={{ fontSize: 12.5, color: 'var(--ink-soft)', marginTop: 4 }}>
           <KeyRound size={14} />
-          <span>Sessions stay signed in for 30 days on your device.</span>
+          <span>ההתחברות נשמרת אוטומטית ל-30 יום במכשיר שלך.</span>
         </div>
       </div>
     </div>

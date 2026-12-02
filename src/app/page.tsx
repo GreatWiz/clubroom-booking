@@ -21,6 +21,7 @@ import type {
 } from '@/lib/types';
 import { compressImageFile } from '@/lib/client/image-compress';
 import { apiFetch } from '@/lib/client/api';
+import { BOOKING_STATUS_HE } from '@/lib/i18n/he';
 
 interface AuthMe {
   authenticated: boolean;
@@ -67,7 +68,6 @@ export default function HomePage() {
   const [checkpoints, setCheckpoints] = useState<PhotoCheckpoint[]>([]);
   const [loading, setLoading] = useState(true);
 
-  // Ordering modal state
   const [modalOpen, setModalOpen] = useState(false);
   const [startTime, setStartTime] = useState('18:00');
   const [endTime, setEndTime] = useState('21:00');
@@ -97,7 +97,10 @@ export default function HomePage() {
   }, []);
 
   useEffect(() => {
-    refreshData();
+    const id = setTimeout(() => {
+      void refreshData();
+    }, 0);
+    return () => clearTimeout(id);
   }, [refreshData]);
 
   const eventsByDate = useMemo(() => {
@@ -168,20 +171,19 @@ export default function HomePage() {
           date: selectedDate,
           start_time: startTime,
           end_time: endTime,
-          event_title: eventTitle || 'Private Gathering',
+          event_title: eventTitle || 'אירוע פרטי',
           guests_count: guestsCount,
           accepted_rules: acceptedRules,
         }),
       });
       const data = await res.json();
       if (!res.ok) {
-        setFormError(data.error || 'Could not complete reservation.');
+        setFormError(data.error || 'לא ניתן להשלים את ההזמנה.');
         return;
       }
 
       const booking: Booking = data.booking;
 
-      // Upload any optional booking-stage photos configured by the committee
       for (const [checkpointId, file] of Object.entries(bookingStageFiles)) {
         const compressed = await compressImageFile(file);
         const fd = new FormData();
@@ -199,26 +201,30 @@ export default function HomePage() {
       setEventTitle('');
       await refreshData();
     } catch {
-      setFormError('Network error while creating booking.');
+      setFormError('שגיאת תקשורת בזמן ביצוע ההזמנה.');
     } finally {
       setSubmitting(false);
     }
   }
 
-  const monthLabel = viewMonth.toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
-  const selectedLabel = new Date(`${selectedDate}T12:00:00`).toLocaleDateString('en-US', {
+  const monthLabel = viewMonth.toLocaleDateString('he-IL', { month: 'long', year: 'numeric' });
+  const selectedLabel = new Date(`${selectedDate}T12:00:00`).toLocaleDateString('he-IL', {
     weekday: 'long',
-    month: 'short',
     day: 'numeric',
+    month: 'long',
+  });
+  const shortSelected = new Date(`${selectedDate}T12:00:00`).toLocaleDateString('he-IL', {
+    day: 'numeric',
+    month: 'numeric',
   });
 
   return (
     <div className="stack-lg">
       <div className="page-header">
         <div>
-          <h1 className="page-title">Reserve the Club Room</h1>
+          <h1 className="page-title">הזמנת מועדון הדיירים</h1>
           <p className="page-subtitle">
-            Pick an available date below. Confirmed bookings receive instant temporary Nuki door access.
+            בחרו תאריך פנוי בלוח השנה. הזמנה מאושרת מנפיקה אוטומטית קוד כניסה זמני למנעול Nuki.
           </p>
         </div>
 
@@ -229,23 +235,23 @@ export default function HomePage() {
             className="btn btn-primary btn-lg"
             onClick={openOrderModal}
           >
-            <Plus size={18} /> Order for {selectedDate.slice(5)}
+            <Plus size={18} /> הזמנה ל-{shortSelected}
           </button>
         ) : (
           <Link href="/login" className="btn btn-primary btn-lg">
-            Sign In to Reserve
+            התחברות להזמנה
           </Link>
         )}
       </div>
 
       {loading ? (
         <div className="card" style={{ textAlign: 'center', padding: 48, color: 'var(--ink-muted)' }}>
-          Loading availability...
+          טוען זמינות...
         </div>
       ) : (
         <div className="grid-2">
           {/* Calendar Card */}
-          <section className="card" aria-label="Monthly availability calendar">
+          <section className="card" aria-label="לוח זמינות חודשי">
             <div className="cal-header">
               <button
                 type="button"
@@ -253,9 +259,9 @@ export default function HomePage() {
                 onClick={() =>
                   setViewMonth(new Date(viewMonth.getFullYear(), viewMonth.getMonth() - 1, 1))
                 }
-                aria-label="Previous month"
+                aria-label="חודש קודם"
               >
-                <ChevronLeft size={18} />
+                <ChevronRight size={18} />
               </button>
               <div className="cal-month">{monthLabel}</div>
               <button
@@ -264,14 +270,14 @@ export default function HomePage() {
                 onClick={() =>
                   setViewMonth(new Date(viewMonth.getFullYear(), viewMonth.getMonth() + 1, 1))
                 }
-                aria-label="Next month"
+                aria-label="חודש הבא"
               >
-                <ChevronRight size={18} />
+                <ChevronLeft size={18} />
               </button>
             </div>
 
             <div className="cal-weekdays">
-              {['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].map((d) => (
+              {['א׳', 'ב׳', 'ג׳', 'ד׳', 'ה׳', 'ו׳', 'ש׳'].map((d) => (
                 <div key={d}>{d}</div>
               ))}
             </div>
@@ -317,25 +323,25 @@ export default function HomePage() {
               }}
             >
               <span className="row" style={{ gap: 6 }}>
-                <span className="cal-dot mine" /> Your booking
+                <span className="cal-dot mine" /> ההזמנה שלך
               </span>
               <span className="row" style={{ gap: 6 }}>
-                <span className="cal-dot" /> Reserved by neighbor
+                <span className="cal-dot" /> שמור ע&quot;י שכן/ה
               </span>
             </div>
           </section>
 
           {/* Selected Day Schedule */}
-          <section className="card stack-md" aria-label="Selected date schedule">
+          <section className="card stack-md" aria-label="לוז יומי לתאריך הנבחר">
             <div className="row-between">
               <div>
-                <div style={{ fontSize: 12, fontWeight: 700, color: 'var(--ink-soft)', textTransform: 'uppercase', letterSpacing: '0.06em' }}>
-                  Schedule
+                <div style={{ fontSize: 12, fontWeight: 700, color: 'var(--ink-soft)' }}>
+                  לוח זמנים
                 </div>
                 <h2 style={{ margin: '2px 0 0', fontSize: 19 }}>{selectedLabel}</h2>
               </div>
               {settings && (
-                <span className="badge badge-neutral">
+                <span className="badge badge-neutral ltr">
                   {settings.open_hour}–{settings.close_hour}
                 </span>
               )}
@@ -343,9 +349,9 @@ export default function HomePage() {
 
             {selectedEvents.length === 0 ? (
               <div className="card-subtle" style={{ textAlign: 'center', padding: '26px 16px' }}>
-                <div style={{ fontWeight: 600, marginBottom: 4 }}>Open all day</div>
+                <div style={{ fontWeight: 600, marginBottom: 4 }}>פנוי לאורך כל היום</div>
                 <div style={{ fontSize: 13.5, color: 'var(--ink-muted)' }}>
-                  No reservations on this date yet.
+                  עדיין אין הזמנות בתאריך זה.
                 </div>
               </div>
             ) : (
@@ -361,14 +367,14 @@ export default function HomePage() {
                     }
                   >
                     <div>
-                      <div className="mono" style={{ fontSize: 13.5, fontWeight: 600 }}>
+                      <div className="mono ltr" style={{ fontSize: 13.5, fontWeight: 600 }}>
                         {ev.start_time} – {ev.end_time}
                       </div>
                       <div style={{ fontSize: 14, color: 'var(--ink-muted)', marginTop: 2 }}>
                         {ev.label}
                       </div>
                     </div>
-                    <span className={`badge badge-${ev.status}`}>{ev.status}</span>
+                    <span className={`badge badge-${ev.status}`}>{BOOKING_STATUS_HE[ev.status]}</span>
                   </div>
                 ))}
               </div>
@@ -379,21 +385,21 @@ export default function HomePage() {
                 <div className="row" style={{ gap: 8 }}>
                   <Clock size={15} />
                   <span>
-                    {settings.min_duration_minutes / 60}–{settings.max_duration_minutes / 60} hrs per
-                    booking · {settings.buffer_before_minutes}m turnover buffer
+                    {settings.min_duration_minutes / 60}–{settings.max_duration_minutes / 60} שעות
+                    להזמנה · {settings.buffer_before_minutes} דק׳ מרווח התארגנות
                   </span>
                 </div>
                 <div className="row" style={{ gap: 8 }}>
                   <Users size={15} />
                   <span>
-                    Up to {settings.max_guests} guests · {settings.max_bookings_per_apt_month}{' '}
-                    bookings/month per apartment
+                    עד {settings.max_guests} אורחים · עד {settings.max_bookings_per_apt_month} הזמנות
+                    בחודש לדירה
                   </span>
                 </div>
                 <div className="row" style={{ gap: 8 }}>
                   <Camera size={15} />
                   <span>
-                    Includes guided {beforeAfterCount}-spot Before &amp; After photo wizard
+                    כולל אשף צילומים מונחה ({beforeAfterCount} נקודות צילום) בכניסה וביציאה
                   </span>
                 </div>
               </div>
@@ -406,11 +412,11 @@ export default function HomePage() {
                   className="btn btn-primary btn-lg btn-full"
                   onClick={openOrderModal}
                 >
-                  Reserve Club Room on {selectedDate.slice(5)}
+                  הזמנת המועדון ל-{shortSelected}
                 </button>
               ) : (
                 <Link href="/login" className="btn btn-primary btn-lg btn-full">
-                  Sign In to Book This Date
+                  התחברות להזמנת תאריך זה
                 </Link>
               ))}
           </section>
@@ -419,17 +425,17 @@ export default function HomePage() {
 
       {/* Ordering Modal */}
       {modalOpen && settings && (
-        <div className="modal-backdrop" role="dialog" aria-modal="true" aria-label="Order Club Room">
+        <div className="modal-backdrop" role="dialog" aria-modal="true" aria-label="הזמנת מועדון הדיירים">
           <div className="modal-card stack-md">
             <div className="row-between">
               <h2 style={{ margin: 0, fontSize: 20 }}>
-                {createdBooking ? 'Reservation Submitted' : `Order Club Room · ${selectedDate}`}
+                {createdBooking ? 'ההזמנה נקלטה' : `הזמנת מועדון · ${selectedLabel}`}
               </h2>
               <button
                 type="button"
                 className="btn btn-ghost btn-sm"
                 onClick={() => setModalOpen(false)}
-                aria-label="Close"
+                aria-label="סגירה"
               >
                 <X size={18} />
               </button>
@@ -441,8 +447,8 @@ export default function HomePage() {
                   <CheckCircle2 size={18} />
                   <span>
                     {createdBooking.status === 'confirmed'
-                      ? 'Your booking is confirmed and a confirmation email with a calendar invite has been sent.'
-                      : 'Your request has been sent to the building committee for approval.'}
+                      ? 'ההזמנה אושרה! מייל אישור עם זימון ליומן וקוד כניסה נשלח אליך.'
+                      : 'בקשת ההזמנה נשלחה לאישור ועד הבית.'}
                   </span>
                 </div>
 
@@ -451,11 +457,11 @@ export default function HomePage() {
                   createdBooking.nuki_access_code && (
                     <div className="access-pass">
                       <div>
-                        <div className="access-pass-label">Temporary Nuki Keypad PIN</div>
-                        <div className="access-pass-code">{createdBooking.nuki_access_code}</div>
+                        <div className="access-pass-label">קוד כניסה זמני לקודן Nuki</div>
+                        <div className="access-pass-code ltr">{createdBooking.nuki_access_code}</div>
                         <div className="access-pass-meta">
-                          Active {settings.buffer_before_minutes}m before start to{' '}
-                          {settings.buffer_after_minutes}m after end
+                          פעיל {settings.buffer_before_minutes} דק׳ לפני ההתחלה ועד{' '}
+                          {settings.buffer_after_minutes} דק׳ אחרי הסיום
                         </div>
                       </div>
                       <KeyRound size={28} opacity={0.85} />
@@ -465,10 +471,10 @@ export default function HomePage() {
                 {createdBooking.status === 'confirmed' &&
                   createdBooking.nuki_auth_type === 'app_invite' && (
                     <div className="alert alert-info">
-                      <strong>Nuki App Access:</strong>{' '}
+                      <strong>גישה באפליקציית Nuki:</strong>{' '}
                       {createdBooking.nuki_status === 'scheduled'
-                        ? 'Your temporary Nuki App invite will be emailed automatically 24 hours before your event.'
-                        : 'Your temporary Nuki App invite has been issued! Check your inbox.'}
+                        ? 'הזמנה זמנית לאפליקציית Nuki תישלח אליך אוטומטית 24 שעות לפני האירוע.'
+                        : 'הזמנה זמנית לאפליקציית Nuki הונפקה! בדקו את תיבת המייל.'}
                     </div>
                   )}
 
@@ -478,10 +484,10 @@ export default function HomePage() {
                     className="btn btn-primary"
                     style={{ flex: 1 }}
                   >
-                    <Camera size={16} /> Preview Check-In Wizard
+                    <Camera size={16} /> צפייה באשף הכניסה
                   </Link>
                   <Link href="/bookings" className="btn btn-secondary" style={{ flex: 1 }}>
-                    View My Bookings
+                    להזמנות שלי
                   </Link>
                 </div>
               </div>
@@ -492,10 +498,11 @@ export default function HomePage() {
                 <div className="form-grid-2">
                   <div className="field">
                     <label htmlFor="start-time" className="label">
-                      Start Time
+                      שעת התחלה
                     </label>
                     <select
                       id="start-time"
+                      dir="ltr"
                       className="select"
                       value={startTime}
                       onChange={(e) => setStartTime(e.target.value)}
@@ -510,10 +517,11 @@ export default function HomePage() {
 
                   <div className="field">
                     <label htmlFor="end-time" className="label">
-                      End Time
+                      שעת סיום
                     </label>
                     <select
                       id="end-time"
+                      dir="ltr"
                       className="select"
                       value={endTime}
                       onChange={(e) => setEndTime(e.target.value)}
@@ -530,13 +538,13 @@ export default function HomePage() {
                 <div className="form-grid-2">
                   <div className="field">
                     <label htmlFor="event-title" className="label">
-                      Event Name (private)
+                      שם האירוע (פרטי — לא מוצג לשכנים)
                     </label>
                     <input
                       id="event-title"
                       type="text"
                       className="input"
-                      placeholder="Birthday Dinner"
+                      placeholder="יום הולדת משפחתי"
                       value={eventTitle}
                       onChange={(e) => setEventTitle(e.target.value)}
                     />
@@ -544,7 +552,7 @@ export default function HomePage() {
 
                   <div className="field">
                     <label htmlFor="guests-count" className="label">
-                      Expected Guests (max {settings.max_guests})
+                      מספר אורחים משוער (עד {settings.max_guests})
                     </label>
                     <input
                       id="guests-count"
@@ -560,11 +568,11 @@ export default function HomePage() {
 
                 {bookingStageCheckpoints.length > 0 && (
                   <div className="card-subtle stack-sm">
-                    <div style={{ fontWeight: 700, fontSize: 13 }}>Booking Attachments</div>
+                    <div style={{ fontWeight: 700, fontSize: 13 }}>צירוף תמונות לטופס ההזמנה</div>
                     {bookingStageCheckpoints.map((cp) => (
                       <div key={cp.checkpoint_id} className="field">
                         <label className="label">
-                          {cp.label} {cp.required ? '*' : '(optional)'}
+                          {cp.label} {cp.required ? '*' : '(אופציונלי)'}
                         </label>
                         <input
                           type="file"
@@ -583,14 +591,14 @@ export default function HomePage() {
 
                 <div className="card-subtle stack-sm">
                   <div style={{ fontWeight: 700, fontSize: 13 }}>
-                    Club Room House Rules &amp; Photo Walkthrough
+                    תקנון מועדון הדיירים ואשף צילומים
                   </div>
                   <div
                     style={{
                       fontSize: 13,
                       color: 'var(--ink-muted)',
                       whiteSpace: 'pre-line',
-                      lineHeight: 1.5,
+                      lineHeight: 1.55,
                     }}
                   >
                     {settings.rules_markdown}
@@ -602,7 +610,7 @@ export default function HomePage() {
                       checked={acceptedRules}
                       onChange={(e) => setAcceptedRules(e.target.checked)}
                     />
-                    <span>I agree to the house rules and Before/After photo wizard.</span>
+                    <span>אני מאשר/ת את התקנון ומתחייב/ת לבצע את אשף צילומי הכניסה והיציאה.</span>
                   </label>
                 </div>
 
@@ -613,10 +621,10 @@ export default function HomePage() {
                   disabled={submitting || !acceptedRules}
                 >
                   {submitting
-                    ? 'Reserving & generating key...'
+                    ? 'שומר הזמנה ומנפיק מפתח...'
                     : settings.require_admin_approval
-                      ? 'Submit Booking Request'
-                      : 'Confirm Reservation'}
+                      ? 'שליחת בקשת הזמנה לאישור'
+                      : 'אישור הזמנה'}
                 </button>
               </form>
             )}

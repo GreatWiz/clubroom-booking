@@ -105,20 +105,20 @@ export function validateBookingCandidate(
   now = new Date()
 ): ValidationResult {
   if (!candidate.accepted_rules) {
-    return { valid: false, error: 'Please accept the club room house rules before booking.' };
+    return { valid: false, error: 'יש לאשר את תקנון מועדון הדיירים לפני ההזמנה.' };
   }
 
   if (!/^\d{4}-\d{2}-\d{2}$/.test(candidate.date)) {
-    return { valid: false, error: 'Invalid date format (expected YYYY-MM-DD).' };
+    return { valid: false, error: 'פורמט תאריך לא תקין.' };
   }
 
   const startMin = timeToMinutes(candidate.start_time);
   const endMin = timeToMinutes(candidate.end_time);
   if (startMin < 0 || endMin < 0) {
-    return { valid: false, error: 'Invalid start or end time.' };
+    return { valid: false, error: 'שעת התחלה או סיום לא תקינה.' };
   }
   if (endMin <= startMin) {
-    return { valid: false, error: 'End time must be after start time.' };
+    return { valid: false, error: 'שעת הסיום חייבת להיות אחרי שעת ההתחלה.' };
   }
 
   const openMin = timeToMinutes(settings.open_hour);
@@ -126,7 +126,7 @@ export function validateBookingCandidate(
   if (startMin < openMin || endMin > closeMin) {
     return {
       valid: false,
-      error: `Club room bookings must be between ${settings.open_hour} and ${settings.close_hour}.`,
+      error: `ניתן להזמין את המועדון בין השעות ${settings.open_hour} ל-${settings.close_hour}.`,
     };
   }
 
@@ -134,22 +134,22 @@ export function validateBookingCandidate(
   if (durationMin < settings.min_duration_minutes) {
     return {
       valid: false,
-      error: `Minimum booking duration is ${settings.min_duration_minutes} minutes.`,
+      error: `משך הזמנה מינימלי הוא ${settings.min_duration_minutes} דקות.`,
     };
   }
   if (durationMin > settings.max_duration_minutes) {
     return {
       valid: false,
-      error: `Maximum booking duration is ${settings.max_duration_minutes} minutes (${Math.round(
+      error: `משך הזמנה מקסימלי הוא ${settings.max_duration_minutes} דקות (${Math.round(
         settings.max_duration_minutes / 60
-      )} hours).`,
+      )} שעות).`,
     };
   }
 
   if (candidate.guests_count < 1 || candidate.guests_count > settings.max_guests) {
     return {
       valid: false,
-      error: `Guest count must be between 1 and ${settings.max_guests}.`,
+      error: `מספר האורחים חייב להיות בין 1 ל-${settings.max_guests}.`,
     };
   }
 
@@ -159,14 +159,14 @@ export function validateBookingCandidate(
   const endMs = new Date(endIso).getTime();
 
   if (startMs < now.getTime() - 5 * 60_000) {
-    return { valid: false, error: 'Cannot book a time slot in the past.' };
+    return { valid: false, error: 'לא ניתן להזמין מועד שכבר עבר.' };
   }
 
   const maxAdvanceMs = settings.max_advance_days * 24 * 60 * 60 * 1000;
   if (startMs > now.getTime() + maxAdvanceMs) {
     return {
       valid: false,
-      error: `Bookings can be made up to ${settings.max_advance_days} days in advance.`,
+      error: `ניתן להזמין עד ${settings.max_advance_days} ימים מראש.`,
     };
   }
 
@@ -179,12 +179,11 @@ export function validateBookingCandidate(
     if (!activeStatuses.has(existing.status)) continue;
     const exStart = new Date(existing.start_iso).getTime();
     const exEnd = new Date(existing.end_iso).getTime();
-    // Candidate occupies [startMs - bufferBeforeMs, endMs + bufferAfterMs] vs existing [exStart, exEnd]
     const overlaps = startMs - bufferBeforeMs < exEnd && endMs + bufferAfterMs > exStart;
     if (overlaps) {
       return {
         valid: false,
-        error: `This time conflicts with an existing booking (${existing.start_time}–${existing.end_time}, including ${settings.buffer_before_minutes}/${settings.buffer_after_minutes}m turnover buffer).`,
+        error: `השעות מתנגשות עם הזמנה קיימת (${existing.start_time}–${existing.end_time}, כולל מרווח התארגנות של ${settings.buffer_before_minutes} דקות).`,
       };
     }
   }
@@ -202,7 +201,7 @@ export function validateBookingCandidate(
     if (monthlyCount >= settings.max_bookings_per_apt_month) {
       return {
         valid: false,
-        error: `Apartment ${resident.apartment} has reached the limit of ${settings.max_bookings_per_apt_month} bookings for ${targetMonth}.`,
+        error: `דירה ${resident.apartment} הגיעה למכסה החודשית של ${settings.max_bookings_per_apt_month} הזמנות בחודש ${targetMonth}.`,
       };
     }
   }

@@ -79,7 +79,8 @@ describe('Booking validation & Photo Wizard rules', () => {
       now
     );
     expect(res.valid).toBe(true);
-    expect(res.startIso).toBe('2026-12-10T14:00:00.000Z');
+    // Asia/Jerusalem is UTC+2 in December
+    expect(res.startIso).toBe('2026-12-10T12:00:00.000Z');
   });
 
   it('rejects overlapping bookings including 15-minute turnover buffer', () => {
@@ -93,18 +94,18 @@ describe('Booking validation & Photo Wizard rules', () => {
         accepted_rules: true,
       },
       resident,
-      [makeBooking()],
+      [makeBooking({ start_iso: '2026-12-10T16:00:00.000Z', end_iso: '2026-12-10T18:00:00.000Z' })],
       DEFAULT_SETTINGS,
       now
     );
     expect(res.valid).toBe(false);
-    expect(res.error).toContain('conflicts');
+    expect(res.error).toContain('מתנגשות');
   });
 
   it('enforces monthly apartment quota for residents while allowing admin override', () => {
     const twoInDec = [
-      makeBooking({ booking_id: 'BK-A', apartment: '4B', date: '2026-12-03', start_iso: '2026-12-03T18:00:00.000Z', end_iso: '2026-12-03T20:00:00.000Z' }),
-      makeBooking({ booking_id: 'BK-B', apartment: '4B', date: '2026-12-07', start_iso: '2026-12-07T18:00:00.000Z', end_iso: '2026-12-07T20:00:00.000Z' }),
+      makeBooking({ booking_id: 'BK-A', apartment: '4B', date: '2026-12-03', start_iso: '2026-12-03T16:00:00.000Z', end_iso: '2026-12-03T18:00:00.000Z' }),
+      makeBooking({ booking_id: 'BK-B', apartment: '4B', date: '2026-12-07', start_iso: '2026-12-07T16:00:00.000Z', end_iso: '2026-12-07T18:00:00.000Z' }),
     ];
     const candidate = {
       date: '2026-12-20',
@@ -117,7 +118,7 @@ describe('Booking validation & Photo Wizard rules', () => {
 
     const residentResult = validateBookingCandidate(candidate, resident, twoInDec, DEFAULT_SETTINGS, now);
     expect(residentResult.valid).toBe(false);
-    expect(residentResult.error).toContain('limit of 2 bookings');
+    expect(residentResult.error).toContain('מכסה החודשית');
 
     const adminResult = validateBookingCandidate(candidate, admin, twoInDec, DEFAULT_SETTINGS, now);
     expect(adminResult.valid).toBe(true);

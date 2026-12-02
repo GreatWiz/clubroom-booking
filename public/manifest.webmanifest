@@ -1,21 +1,23 @@
 {
-  "name": "Club Room — Resident Booking",
-  "short_name": "Club Room",
-  "description": "Reserve our building's club room, receive temporary Nuki smart lock access, and complete quick check-in/check-out photo walkthroughs.",
-  "start_url": "/",
+  "name": "מועדון הדיירים — הזמנת חדר",
+  "short_name": "מועדון דיירים",
+  "description": "הזמנת מועדון הדיירים לשימוש פרטי, קבלת קוד זמני ל-Nuki ומילוי אשף צילומי כניסה ויציאה.",
+  "lang": "he",
+  "dir": "rtl",
+  "start_url": ".",
   "display": "standalone",
   "orientation": "portrait",
   "background_color": "#F7F5F0",
   "theme_color": "#1E4D3B",
   "icons": [
     {
-      "src": "/icons/icon-192.png",
+      "src": "icons/icon-192.png",
       "sizes": "192x192",
       "type": "image/png",
       "purpose": "any maskable"
     },
     {
-      "src": "/icons/icon-512.png",
+      "src": "icons/icon-512.png",
       "sizes": "512x512",
       "type": "image/png",
       "purpose": "any maskable"

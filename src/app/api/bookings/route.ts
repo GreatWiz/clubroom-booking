@@ -38,12 +38,12 @@ export async function GET() {
         end_iso: b.end_iso,
         status: b.status,
         label: isMine
-          ? b.event_title || `Your Booking (Apt ${b.apartment})`
+          ? b.event_title || `ההזמנה שלך (דירה ${b.apartment})`
           : showApt
-            ? `Reserved · Apt ${b.apartment}`
+            ? `שמור · דירה ${b.apartment}`
             : b.status === 'pending'
-              ? 'Pending Approval'
-              : 'Reserved',
+              ? 'ממתין לאישור'
+              : 'שמור',
         is_mine: isMine,
         apartment: showApt ? b.apartment : undefined,
       };

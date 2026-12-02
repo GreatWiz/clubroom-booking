@@ -1,11 +1,11 @@
 import type { Metadata, Viewport } from 'next';
-import { Plus_Jakarta_Sans, DM_Mono } from 'next/font/google';
+import { Heebo, DM_Mono } from 'next/font/google';
 import './globals.css';
 import { AppShell } from '@/components/AppShell';
 
-const jakarta = Plus_Jakarta_Sans({
-  subsets: ['latin'],
-  variable: '--font-jakarta',
+const heebo = Heebo({
+  subsets: ['hebrew', 'latin'],
+  variable: '--font-heebo',
   weight: ['400', '500', '600', '700'],
 });
 
@@ -18,14 +18,14 @@ const dmMono = DM_Mono({
 const basePath = process.env.NEXT_PUBLIC_BASE_PATH || '';
 
 export const metadata: Metadata = {
-  title: 'Club Room — Resident Booking',
+  title: 'מועדון הדיירים — הזמנת חדר',
   description:
-    'Reserve the building club room, receive temporary Nuki smart lock access, and complete quick before & after photo walkthroughs.',
+    'הזמנת מועדון הדיירים לשימוש פרטי, קבלת מפתח זמני למנעול Nuki ואשף צילומי כניסה ויציאה.',
   manifest: `${basePath}/manifest.webmanifest`,
   appleWebApp: {
     capable: true,
     statusBarStyle: 'default',
-    title: 'Club Room',
+    title: 'מועדון דיירים',
   },
   icons: {
     icon: `${basePath}/icons/icon-192.png`,
@@ -42,7 +42,7 @@ export const viewport: Viewport = {
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="en" className={`${jakarta.variable} ${dmMono.variable}`}>
+    <html lang="he" dir="rtl" className={`${heebo.variable} ${dmMono.variable}`}>
       <body>
         <AppShell>{children}</AppShell>
       </body>
