@@ -1,0 +1,577 @@
+import crypto from 'crypto';
+import { getRepository } from '@/lib/sheets/repository';
+import { getNukiClient } from '@/lib/nuki/client';
+import { getPhotoStorage } from '@/lib/storage/adapter';
+import {
+  computeNukiAccessWindow,
+  computePhotoCompletionStatus,
+  getCheckpointsForStage,
+  validateBookingCandidate,
+  type CreateBookingCandidate,
+} from '@/lib/bookings/rules';
+import {
+  sendAdminAlertNotification,
+  sendBookingCancelledNotification,
+  sendBookingConfirmedNotification,
+  sendBookingPendingNotification,
+  sendPostBookingReminderNotification,
+} from '@/lib/notifications/router';
+import type { Booking, InspectionPhoto, PhotoStage, Resident } from '@/lib/types';
+
+// Lightweight in-process mutex guarding read->check->write booking sequences
+let bookingLockChain = Promise.resolve();
+
+async function withBookingLock<T>(fn: () => Promise<T>): Promise<T> {
+  let release!: () => void;
+  const next = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const prev = bookingLockChain;
+  bookingLockChain = prev.then(() => next);
+  await prev;
+  try {
+    return await fn();
+  } finally {
+    release();
+  }
+}
+
+function generateBookingId(date: string): string {
+  const compact = date.replace(/-/g, '');
+  const suffix = crypto.randomBytes(2).toString('hex').toUpperCase();
+  return `BK-${compact}-${suffix}`;
+}
+
+export async function createBookingForResident(
+  resident: Resident,
+  candidate: CreateBookingCandidate
+): Promise<{ booking?: Booking; error?: string }> {
+  return withBookingLock(async () => {
+    const repo = getRepository();
+    const [settings, existingBookings] = await Promise.all([
+      repo.getSettings(),
+      repo.listBookings(),
+    ]);
+
+    const validation = validateBookingCandidate(candidate, resident, existingBookings, settings);
+    if (!validation.valid || !validation.startIso || !validation.endIso) {
+      return { error: validation.error || 'Booking validation failed.' };
+    }
+
+    const nowIso = new Date().toISOString();
+    const initialStatus = settings.require_admin_approval ? 'pending' : 'confirmed';
+    const bookingId = generateBookingId(candidate.date);
+
+    let nukiAuthId = '';
+    let nukiAuthType: Booking['nuki_auth_type'] =
+      settings.nuki_mode === 'disabled' ? 'none' : settings.nuki_mode;
+    let nukiAccessCode = '';
+    let nukiStatus: Booking['nuki_status'] =
+      settings.nuki_mode === 'disabled' ? 'not_required' : 'scheduled';
+
+    if (initialStatus === 'confirmed' && settings.nuki_mode !== 'disabled') {
+      const window = computeNukiAccessWindow(validation.startIso, validation.endIso, settings);
+      try {
+        const provisioned = await getNukiClient().provisionAccess({
+          mode: settings.nuki_mode,
+          apartment: resident.apartment,
+          residentName: resident.full_name,
+          residentEmail: resident.email,
+          date: candidate.date,
+          startTime: candidate.start_time,
+          allowedFromIso: window.allowedFromIso,
+          allowedUntilIso: window.allowedUntilIso,
+        });
+        nukiAuthId = provisioned.authId;
+        nukiAuthType = provisioned.authType;
+        nukiAccessCode = provisioned.accessCode;
+        nukiStatus = provisioned.status;
+      } catch (err) {
+        nukiStatus = 'failed';
+        await repo.appendAudit({
+          timestamp: nowIso,
+          actor_id: resident.resident_id,
+          action: 'NUKI_PROVISION_FAILED',
+          booking_id: bookingId,
+          status: 'error',
+          details: String(err),
+        });
+      }
+    }
+
+    const booking: Booking = {
+      booking_id: bookingId,
+      resident_id: resident.resident_id,
+      apartment: resident.apartment,
+      resident_name: resident.full_name,
+      date: candidate.date,
+      start_time: candidate.start_time,
+      end_time: candidate.end_time,
+      start_iso: validation.startIso,
+      end_iso: validation.endIso,
+      event_title: candidate.event_title.trim().slice(0, 80),
+      guests_count: candidate.guests_count,
+      status: initialStatus,
+      nuki_auth_id: nukiAuthId,
+      nuki_auth_type: nukiAuthType,
+      nuki_access_code: nukiAccessCode,
+      nuki_status: nukiStatus,
+      before_photos_status: 'not_started',
+      after_photos_status: 'not_started',
+      post_booking_reminder_sent: false,
+      overdue_alert_sent: false,
+      created_at: nowIso,
+      updated_at: nowIso,
+      admin_notes: '',
+    };
+
+    await repo.createBooking(booking);
+    await repo.appendAudit({
+      timestamp: nowIso,
+      actor_id: resident.resident_id,
+      action: 'BOOKING_CREATED',
+      booking_id: booking.booking_id,
+      status: 'ok',
+      details: `${booking.date} ${booking.start_time}-${booking.end_time} (${booking.status}, nuki=${booking.nuki_status})`,
+    });
+
+    // Fire notifications
+    if (booking.status === 'confirmed') {
+      await sendBookingConfirmedNotification(resident, booking, settings);
+      if (booking.nuki_status === 'failed') {
+        const residents = await repo.listResidents();
+        const admins = residents.filter((r) => r.role === 'admin');
+        await sendAdminAlertNotification(
+          admins,
+          `Nuki Key Failed for ${booking.booking_id}`,
+          `Booking for Apt ${booking.apartment} (${booking.date} ${booking.start_time}-${booking.end_time}) was confirmed, but Nuki key provisioning failed. Open the Admin Dashboard to retry.`,
+          settings
+        );
+      }
+    } else {
+      await sendBookingPendingNotification(resident, booking, settings);
+      const residents = await repo.listResidents();
+      const admins = residents.filter((r) => r.role === 'admin');
+      await sendAdminAlertNotification(
+        admins,
+        `New Approval Request: Apt ${booking.apartment} (${booking.date})`,
+        `${resident.full_name} (Apt ${resident.apartment}) requested the Club Room on ${booking.date} from ${booking.start_time} to ${booking.end_time}.`,
+        settings
+      );
+    }
+
+    return { booking };
+  });
+}
+
+export async function approveOrRejectBooking(
+  admin: Resident,
+  bookingId: string,
+  decision: 'approve' | 'reject',
+  adminNotes = ''
+): Promise<Booking> {
+  const repo = getRepository();
+  const [booking, settings] = await Promise.all([
+    repo.findBookingById(bookingId),
+    repo.getSettings(),
+  ]);
+  if (!booking) throw new Error('Booking not found');
+  const owner = await repo.findResidentById(booking.resident_id);
+
+  if (decision === 'reject') {
+    if (booking.nuki_auth_id) {
+      await getNukiClient().revokeAccess(booking.nuki_auth_id).catch(() => {});
+    }
+    const updated = await repo.updateBooking(bookingId, {
+      status: 'rejected',
+      nuki_status: booking.nuki_auth_id ? 'revoked' : booking.nuki_status,
+      admin_notes: adminNotes,
+    });
+    await repo.appendAudit({
+      timestamp: new Date().toISOString(),
+      actor_id: admin.resident_id,
+      action: 'BOOKING_REJECTED',
+      booking_id: bookingId,
+      status: 'ok',
+      details: adminNotes || 'Rejected by committee',
+    });
+    if (owner) {
+      await sendBookingCancelledNotification(owner, updated, settings, adminNotes || 'Request declined');
+    }
+    return updated;
+  }
+
+  // Approve -> provision Nuki key
+  let patch: Partial<Booking> = { status: 'confirmed', admin_notes: adminNotes };
+  if (settings.nuki_mode !== 'disabled') {
+    const window = computeNukiAccessWindow(booking.start_iso, booking.end_iso, settings);
+    try {
+      const res = await getNukiClient().provisionAccess({
+        mode: settings.nuki_mode,
+        apartment: booking.apartment,
+        residentName: booking.resident_name,
+        residentEmail: owner?.email ?? '',
+        date: booking.date,
+        startTime: booking.start_time,
+        allowedFromIso: window.allowedFromIso,
+        allowedUntilIso: window.allowedUntilIso,
+      });
+      patch = {
+        ...patch,
+        nuki_auth_id: res.authId,
+        nuki_auth_type: res.authType,
+        nuki_access_code: res.accessCode,
+        nuki_status: res.status,
+      };
+    } catch (err) {
+      patch = { ...patch, nuki_status: 'failed' };
+      await repo.appendAudit({
+        timestamp: new Date().toISOString(),
+        actor_id: admin.resident_id,
+        action: 'NUKI_PROVISION_FAILED',
+        booking_id: bookingId,
+        status: 'error',
+        details: String(err),
+      });
+    }
+  }
+
+  const updated = await repo.updateBooking(bookingId, patch);
+  await repo.appendAudit({
+    timestamp: new Date().toISOString(),
+    actor_id: admin.resident_id,
+    action: 'BOOKING_APPROVED',
+    booking_id: bookingId,
+    status: 'ok',
+    details: `Approved (nuki=${updated.nuki_status})`,
+  });
+
+  if (owner) {
+    await sendBookingConfirmedNotification(owner, updated, settings);
+  }
+  return updated;
+}
+
+export async function cancelBooking(
+  actor: Resident,
+  bookingId: string
+): Promise<Booking> {
+  const repo = getRepository();
+  const [booking, settings] = await Promise.all([
+    repo.findBookingById(bookingId),
+    repo.getSettings(),
+  ]);
+  if (!booking) throw new Error('Booking not found');
+  if (actor.role !== 'admin' && booking.resident_id !== actor.resident_id) {
+    throw new Error('Forbidden');
+  }
+
+  let nukiStatus = booking.nuki_status;
+  if (booking.nuki_auth_id && booking.nuki_status === 'issued') {
+    try {
+      await getNukiClient().revokeAccess(booking.nuki_auth_id);
+      nukiStatus = 'revoked';
+    } catch (err) {
+      await repo.appendAudit({
+        timestamp: new Date().toISOString(),
+        actor_id: actor.resident_id,
+        action: 'NUKI_REVOKE_FAILED',
+        booking_id: bookingId,
+        status: 'error',
+        details: String(err),
+      });
+    }
+  }
+
+  const updated = await repo.updateBooking(bookingId, {
+    status: 'cancelled',
+    nuki_status: nukiStatus,
+  });
+
+  await repo.appendAudit({
+    timestamp: new Date().toISOString(),
+    actor_id: actor.resident_id,
+    action: 'BOOKING_CANCELLED',
+    booking_id: bookingId,
+    status: 'ok',
+    details: `Cancelled by ${actor.full_name}`,
+  });
+
+  const owner = await repo.findResidentById(booking.resident_id);
+  if (owner) {
+    await sendBookingCancelledNotification(owner, updated, settings);
+  }
+  return updated;
+}
+
+export async function retryNukiKey(admin: Resident, bookingId: string): Promise<Booking> {
+  const repo = getRepository();
+  const [booking, settings] = await Promise.all([
+    repo.findBookingById(bookingId),
+    repo.getSettings(),
+  ]);
+  if (!booking) throw new Error('Booking not found');
+  const owner = await repo.findResidentById(booking.resident_id);
+  const window = computeNukiAccessWindow(booking.start_iso, booking.end_iso, settings);
+
+  const res = await getNukiClient().provisionAccess({
+    mode: settings.nuki_mode,
+    apartment: booking.apartment,
+    residentName: booking.resident_name,
+    residentEmail: owner?.email ?? '',
+    date: booking.date,
+    startTime: booking.start_time,
+    allowedFromIso: window.allowedFromIso,
+    allowedUntilIso: window.allowedUntilIso,
+  });
+
+  const updated = await repo.updateBooking(bookingId, {
+    nuki_auth_id: res.authId,
+    nuki_auth_type: res.authType,
+    nuki_access_code: res.accessCode,
+    nuki_status: res.status,
+  });
+
+  await repo.appendAudit({
+    timestamp: new Date().toISOString(),
+    actor_id: admin.resident_id,
+    action: 'NUKI_RETRY_OK',
+    booking_id: bookingId,
+    status: 'ok',
+    details: `Mode=${res.authType}, status=${res.status}`,
+  });
+
+  if (owner) {
+    await sendBookingConfirmedNotification(owner, updated, settings);
+  }
+  return updated;
+}
+
+export async function saveWizardPhoto(params: {
+  actor: Resident;
+  bookingId: string;
+  checkpointId: string;
+  stage: PhotoStage;
+  residentNote: string;
+  buffer: Buffer;
+  mimeType: string;
+}): Promise<{ photo: InspectionPhoto; booking: Booking }> {
+  const repo = getRepository();
+  const [booking, checkpoints] = await Promise.all([
+    repo.findBookingById(params.bookingId),
+    repo.listCheckpoints(),
+  ]);
+  if (!booking) throw new Error('Booking not found');
+  if (params.actor.role !== 'admin' && booking.resident_id !== params.actor.resident_id) {
+    throw new Error('Forbidden');
+  }
+
+  const stageCheckpoints = getCheckpointsForStage(checkpoints, params.stage);
+  const checkpoint = stageCheckpoints.find((c) => c.checkpoint_id === params.checkpointId);
+  if (!checkpoint) {
+    throw new Error(`Invalid checkpoint ${params.checkpointId} for stage ${params.stage}`);
+  }
+
+  const ext = params.mimeType === 'image/png' ? 'png' : 'jpg';
+  const fileName = `${params.stage}_${params.checkpointId}_${Date.now()}.${ext}`;
+  const stored = await getPhotoStorage().savePhoto({
+    bookingId: booking.booking_id,
+    apartment: booking.apartment,
+    monthFolder: booking.date.slice(0, 7),
+    fileName,
+    mimeType: params.mimeType,
+    buffer: params.buffer,
+  });
+
+  const photo: InspectionPhoto = {
+    photo_id: `PHO-${crypto.randomBytes(4).toString('hex').toUpperCase()}`,
+    booking_id: booking.booking_id,
+    checkpoint_id: checkpoint.checkpoint_id,
+    checkpoint_label: checkpoint.label,
+    stage: params.stage,
+    storage_file_id: stored.storageFileId,
+    uploaded_by: params.actor.resident_id,
+    uploaded_at: new Date().toISOString(),
+    resident_note: params.residentNote.trim().slice(0, 300),
+    admin_review_status: 'pending',
+  };
+
+  await repo.upsertPhoto(photo);
+
+  const bookingPhotos = await repo.listPhotos(booking.booking_id);
+  const patch: Partial<Booking> = {};
+  if (params.stage === 'before') {
+    patch.before_photos_status = computePhotoCompletionStatus(checkpoints, bookingPhotos, 'before');
+  } else if (params.stage === 'after') {
+    patch.after_photos_status = computePhotoCompletionStatus(checkpoints, bookingPhotos, 'after');
+  }
+
+  const updatedBooking =
+    Object.keys(patch).length > 0 ? await repo.updateBooking(booking.booking_id, patch) : booking;
+
+  await repo.appendAudit({
+    timestamp: new Date().toISOString(),
+    actor_id: params.actor.resident_id,
+    action: 'PHOTO_UPLOADED',
+    booking_id: booking.booking_id,
+    status: 'ok',
+    details: `${params.stage}/${checkpoint.checkpoint_id} (${photo.photo_id})`,
+  });
+
+  return { photo, booking: updatedBooking };
+}
+
+export interface CronSyncSummary {
+  scheduledInvitesIssued: number;
+  postBookingRemindersSent: number;
+  overduePhotosFlagged: number;
+  expiredNukiCleanedUp: number;
+  bookingsCompleted: number;
+}
+
+export async function runScheduledSync(now = new Date()): Promise<CronSyncSummary> {
+  const repo = getRepository();
+  const [settings, bookings, residents] = await Promise.all([
+    repo.getSettings(),
+    repo.listBookings(),
+    repo.listResidents(),
+  ]);
+  const admins = residents.filter((r) => r.role === 'admin');
+  const residentById = new Map(residents.map((r) => [r.resident_id, r]));
+  const nuki = getNukiClient();
+
+  const summary: CronSyncSummary = {
+    scheduledInvitesIssued: 0,
+    postBookingRemindersSent: 0,
+    overduePhotosFlagged: 0,
+    expiredNukiCleanedUp: 0,
+    bookingsCompleted: 0,
+  };
+
+  for (const booking of bookings) {
+    const startMs = new Date(booking.start_iso).getTime();
+    const endMs = new Date(booking.end_iso).getTime();
+    const owner = residentById.get(booking.resident_id);
+
+    // 1. Issue scheduled Nuki App Invites within 36h of start
+    if (
+      booking.status === 'confirmed' &&
+      booking.nuki_status === 'scheduled' &&
+      settings.nuki_mode !== 'disabled' &&
+      startMs - now.getTime() <= 36 * 60 * 60 * 1000 &&
+      endMs > now.getTime()
+    ) {
+      const window = computeNukiAccessWindow(booking.start_iso, booking.end_iso, settings);
+      try {
+        const res = await nuki.provisionAccess(
+          {
+            mode: settings.nuki_mode,
+            apartment: booking.apartment,
+            residentName: booking.resident_name,
+            residentEmail: owner?.email ?? '',
+            date: booking.date,
+            startTime: booking.start_time,
+            allowedFromIso: window.allowedFromIso,
+            allowedUntilIso: window.allowedUntilIso,
+          },
+          now
+        );
+        const updated = await repo.updateBooking(booking.booking_id, {
+          nuki_auth_id: res.authId,
+          nuki_auth_type: res.authType,
+          nuki_access_code: res.accessCode,
+          nuki_status: res.status,
+        });
+        if (owner && res.status === 'issued') {
+          await sendBookingConfirmedNotification(owner, updated, settings);
+          summary.scheduledInvitesIssued++;
+        }
+      } catch (err) {
+        await repo.updateBooking(booking.booking_id, { nuki_status: 'failed' });
+        await repo.appendAudit({
+          timestamp: now.toISOString(),
+          actor_id: 'CRON',
+          action: 'SCHEDULED_NUKI_FAILED',
+          booking_id: booking.booking_id,
+          status: 'error',
+          details: String(err),
+        });
+      }
+    }
+
+    // 2. Post-Booking Reminder (sent at booking end + post_booking_reminder_minutes)
+    const reminderTriggerMs = endMs + settings.post_booking_reminder_minutes * 60_000;
+    if (
+      (booking.status === 'confirmed' || booking.status === 'completed') &&
+      !booking.post_booking_reminder_sent &&
+      booking.after_photos_status !== 'complete' &&
+      now.getTime() >= reminderTriggerMs &&
+      now.getTime() <= endMs + 24 * 60 * 60 * 1000
+    ) {
+      if (owner) {
+        await sendPostBookingReminderNotification(owner, booking, settings);
+      }
+      await repo.updateBooking(booking.booking_id, { post_booking_reminder_sent: true });
+      await repo.appendAudit({
+        timestamp: now.toISOString(),
+        actor_id: 'CRON',
+        action: 'POST_BOOKING_REMINDER_SENT',
+        booking_id: booking.booking_id,
+        status: 'ok',
+        details: `Sent check-out photo wizard reminder to Apt ${booking.apartment}`,
+      });
+      summary.postBookingRemindersSent++;
+    }
+
+    // 3. Mark finished confirmed bookings as completed
+    if (booking.status === 'confirmed' && now.getTime() > endMs + settings.buffer_after_minutes * 60_000) {
+      await repo.updateBooking(booking.booking_id, { status: 'completed' });
+      summary.bookingsCompleted++;
+    }
+
+    // 4. Flag overdue After photos & notify committee admins
+    const overdueMs = endMs + settings.photo_overdue_minutes * 60_000;
+    if (
+      (booking.status === 'confirmed' || booking.status === 'completed') &&
+      booking.after_photos_status !== 'complete' &&
+      !booking.overdue_alert_sent &&
+      now.getTime() >= overdueMs
+    ) {
+      await repo.updateBooking(booking.booking_id, {
+        after_photos_status: 'overdue',
+        overdue_alert_sent: true,
+      });
+      await sendAdminAlertNotification(
+        admins,
+        `Overdue Check-Out Photos: Apt ${booking.apartment} (${booking.date})`,
+        `Resident ${booking.resident_name} (Apt ${booking.apartment}) has not completed the Check-Out Photo Wizard for booking ${booking.booking_id} (${booking.date} ${booking.start_time}-${booking.end_time}).`,
+        settings
+      );
+      summary.overduePhotosFlagged++;
+    }
+
+    // 5. Cleanup expired Nuki authorizations >24h after booking end
+    if (
+      booking.nuki_auth_id &&
+      booking.nuki_status === 'issued' &&
+      now.getTime() > endMs + 24 * 60 * 60 * 1000
+    ) {
+      try {
+        await nuki.revokeAccess(booking.nuki_auth_id);
+        await repo.updateBooking(booking.booking_id, { nuki_status: 'cleaned_up' });
+        summary.expiredNukiCleanedUp++;
+      } catch (err) {
+        await repo.appendAudit({
+          timestamp: now.toISOString(),
+          actor_id: 'CRON',
+          action: 'NUKI_CLEANUP_FAILED',
+          booking_id: booking.booking_id,
+          status: 'error',
+          details: String(err),
+        });
+      }
+    }
+  }
+
+  return summary;
+}

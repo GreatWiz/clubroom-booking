@@ -1,0 +1,290 @@
+import fs from 'fs';
+import path from 'path';
+import { normalizeIdentifier } from '@/lib/auth/otp';
+import type { DataRepository } from '@/lib/sheets/types';
+import type {
+  AuditLogEntry,
+  Booking,
+  BuildingSettings,
+  InspectionPhoto,
+  PhotoCheckpoint,
+  Resident,
+} from '@/lib/types';
+import { DEFAULT_CHECKPOINTS, DEFAULT_SETTINGS } from '@/lib/types';
+
+interface DemoStore {
+  settings: BuildingSettings;
+  residents: Resident[];
+  bookings: Booking[];
+  checkpoints: PhotoCheckpoint[];
+  photos: InspectionPhoto[];
+  audit: AuditLogEntry[];
+}
+
+const DEMO_DIR = path.join(process.cwd(), '.demo-data');
+const DEMO_FILE = path.join(DEMO_DIR, 'store.json');
+
+function buildInitialDemoStore(): DemoStore {
+  const today = new Date();
+  const formatDate = (d: Date) => d.toISOString().slice(0, 10);
+  const tomorrow = new Date(today.getTime() + 24 * 60 * 60 * 1000);
+  const nextWeek = new Date(today.getTime() + 4 * 24 * 60 * 60 * 1000);
+
+  const tomorrowDate = formatDate(tomorrow);
+  const nextWeekDate = formatDate(nextWeek);
+  const nowIso = today.toISOString();
+
+  return {
+    settings: { ...DEFAULT_SETTINGS },
+    residents: [
+      {
+        resident_id: 'RES-ADMIN',
+        full_name: 'Maya Levi (Committee)',
+        apartment: '1A',
+        email: 'admin@oakwood.house',
+        phone_e164: '+972501111111',
+        role: 'admin',
+        status: 'active',
+        preferred_channel: 'email',
+        notes: 'Building committee chair',
+      },
+      {
+        resident_id: 'RES-001',
+        full_name: 'Dana Cohen',
+        apartment: '4B',
+        email: 'dana@oakwood.house',
+        phone_e164: '+972502222222',
+        role: 'resident',
+        status: 'active',
+        preferred_channel: 'email',
+        notes: 'Owner',
+      },
+      {
+        resident_id: 'RES-002',
+        full_name: 'Omer Shapiro',
+        apartment: '7C',
+        email: 'omer@oakwood.house',
+        phone_e164: '+972503333333',
+        role: 'resident',
+        status: 'active',
+        preferred_channel: 'email',
+        notes: 'Tenant',
+      },
+    ],
+    bookings: [
+      {
+        booking_id: `BK-${tomorrowDate.replace(/-/g, '')}-DEMO1`,
+        resident_id: 'RES-001',
+        apartment: '4B',
+        resident_name: 'Dana Cohen',
+        date: tomorrowDate,
+        start_time: '18:00',
+        end_time: '21:00',
+        start_iso: `${tomorrowDate}T18:00:00.000Z`,
+        end_iso: `${tomorrowDate}T21:00:00.000Z`,
+        event_title: 'Family Birthday Dinner',
+        guests_count: 14,
+        status: 'confirmed',
+        nuki_auth_id: 'mock-auth-demo-1',
+        nuki_auth_type: 'keypad_pin',
+        nuki_access_code: '482917',
+        nuki_status: 'issued',
+        before_photos_status: 'not_started',
+        after_photos_status: 'not_started',
+        post_booking_reminder_sent: false,
+        overdue_alert_sent: false,
+        created_at: nowIso,
+        updated_at: nowIso,
+        admin_notes: '',
+      },
+      {
+        booking_id: `BK-${nextWeekDate.replace(/-/g, '')}-DEMO2`,
+        resident_id: 'RES-002',
+        apartment: '7C',
+        resident_name: 'Omer Shapiro',
+        date: nextWeekDate,
+        start_time: '16:00',
+        end_time: '19:30',
+        start_iso: `${nextWeekDate}T16:00:00.000Z`,
+        end_iso: `${nextWeekDate}T19:30:00.000Z`,
+        event_title: 'Kids Playdate & Board Games',
+        guests_count: 10,
+        status: 'confirmed',
+        nuki_auth_id: 'mock-auth-demo-2',
+        nuki_auth_type: 'keypad_pin',
+        nuki_access_code: '739154',
+        nuki_status: 'issued',
+        before_photos_status: 'not_started',
+        after_photos_status: 'not_started',
+        post_booking_reminder_sent: false,
+        overdue_alert_sent: false,
+        created_at: nowIso,
+        updated_at: nowIso,
+        admin_notes: '',
+      },
+    ],
+    checkpoints: [...DEFAULT_CHECKPOINTS],
+    photos: [],
+    audit: [
+      {
+        timestamp: nowIso,
+        actor_id: 'SYSTEM',
+        action: 'DEMO_INIT',
+        booking_id: '',
+        status: 'ok',
+        details: 'Initialized local demo dataset',
+      },
+    ],
+  };
+}
+
+export class DemoFileRepository implements DataRepository {
+  private load(): DemoStore {
+    if (!fs.existsSync(DEMO_FILE)) {
+      const initial = buildInitialDemoStore();
+      this.save(initial);
+      return initial;
+    }
+    try {
+      return JSON.parse(fs.readFileSync(DEMO_FILE, 'utf8')) as DemoStore;
+    } catch {
+      const initial = buildInitialDemoStore();
+      this.save(initial);
+      return initial;
+    }
+  }
+
+  private save(store: DemoStore): void {
+    if (!fs.existsSync(DEMO_DIR)) {
+      fs.mkdirSync(DEMO_DIR, { recursive: true });
+    }
+    fs.writeFileSync(DEMO_FILE, JSON.stringify(store, null, 2), 'utf8');
+  }
+
+  async getSettings(): Promise<BuildingSettings> {
+    return this.load().settings;
+  }
+
+  async updateSettings(partial: Partial<BuildingSettings>): Promise<BuildingSettings> {
+    const store = this.load();
+    store.settings = { ...store.settings, ...partial };
+    this.save(store);
+    return store.settings;
+  }
+
+  async listResidents(): Promise<Resident[]> {
+    return this.load().residents;
+  }
+
+  async findResidentById(residentId: string): Promise<Resident | null> {
+    return this.load().residents.find((r) => r.resident_id === residentId) ?? null;
+  }
+
+  async findResidentByIdentifier(identifier: string): Promise<Resident | null> {
+    const normalized = normalizeIdentifier(identifier);
+    return (
+      this.load().residents.find((r) => {
+        if (normalized.kind === 'email') {
+          return r.email.toLowerCase() === normalized.value;
+        }
+        return normalizeIdentifier(r.phone_e164).value === normalized.value;
+      }) ?? null
+    );
+  }
+
+  async upsertResident(resident: Resident): Promise<Resident> {
+    const store = this.load();
+    const idx = store.residents.findIndex((r) => r.resident_id === resident.resident_id);
+    if (idx === -1) store.residents.push(resident);
+    else store.residents[idx] = resident;
+    this.save(store);
+    return resident;
+  }
+
+  async listBookings(): Promise<Booking[]> {
+    return this.load().bookings;
+  }
+
+  async findBookingById(bookingId: string): Promise<Booking | null> {
+    return this.load().bookings.find((b) => b.booking_id === bookingId) ?? null;
+  }
+
+  async createBooking(booking: Booking): Promise<Booking> {
+    const store = this.load();
+    store.bookings.push(booking);
+    this.save(store);
+    return booking;
+  }
+
+  async updateBooking(bookingId: string, patch: Partial<Booking>): Promise<Booking> {
+    const store = this.load();
+    const idx = store.bookings.findIndex((b) => b.booking_id === bookingId);
+    if (idx === -1) throw new Error(`Booking not found: ${bookingId}`);
+    store.bookings[idx] = {
+      ...store.bookings[idx],
+      ...patch,
+      updated_at: new Date().toISOString(),
+    };
+    this.save(store);
+    return store.bookings[idx];
+  }
+
+  async listCheckpoints(): Promise<PhotoCheckpoint[]> {
+    return [...this.load().checkpoints].sort((a, b) => a.sort_order - b.sort_order);
+  }
+
+  async saveCheckpoints(checkpoints: PhotoCheckpoint[]): Promise<PhotoCheckpoint[]> {
+    const store = this.load();
+    store.checkpoints = [...checkpoints].sort((a, b) => a.sort_order - b.sort_order);
+    this.save(store);
+    return store.checkpoints;
+  }
+
+  async listPhotos(bookingId?: string): Promise<InspectionPhoto[]> {
+    const photos = this.load().photos;
+    return bookingId ? photos.filter((p) => p.booking_id === bookingId) : photos;
+  }
+
+  async findPhotoById(photoId: string): Promise<InspectionPhoto | null> {
+    return this.load().photos.find((p) => p.photo_id === photoId) ?? null;
+  }
+
+  async upsertPhoto(photo: InspectionPhoto): Promise<InspectionPhoto> {
+    const store = this.load();
+    const idx = store.photos.findIndex(
+      (p) =>
+        p.booking_id === photo.booking_id &&
+        p.checkpoint_id === photo.checkpoint_id &&
+        p.stage === photo.stage
+    );
+    if (idx === -1) store.photos.push(photo);
+    else store.photos[idx] = photo;
+    this.save(store);
+    return photo;
+  }
+
+  async updatePhotoReview(
+    photoId: string,
+    status: InspectionPhoto['admin_review_status']
+  ): Promise<InspectionPhoto> {
+    const store = this.load();
+    const idx = store.photos.findIndex((p) => p.photo_id === photoId);
+    if (idx === -1) throw new Error(`Photo not found: ${photoId}`);
+    store.photos[idx] = { ...store.photos[idx], admin_review_status: status };
+    this.save(store);
+    return store.photos[idx];
+  }
+
+  async appendAudit(entry: AuditLogEntry): Promise<void> {
+    const store = this.load();
+    store.audit.push(entry);
+    if (store.audit.length > 500) {
+      store.audit = store.audit.slice(-500);
+    }
+    this.save(store);
+  }
+
+  async listAuditLogs(limit = 50): Promise<AuditLogEntry[]> {
+    return [...this.load().audit].slice(-limit).reverse();
+  }
+}

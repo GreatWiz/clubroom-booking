@@ -1,0 +1,143 @@
+import { NextRequest, NextResponse } from 'next/server';
+import { z } from 'zod';
+import { getSessionFromRequest } from '@/lib/auth/session';
+import { getRepository } from '@/lib/sheets/repository';
+import { getNukiClient } from '@/lib/nuki/client';
+import { getConfig } from '@/lib/config';
+
+const patchSettingsSchema = z.object({
+  type: z.literal('settings'),
+  settings: z.object({
+    building_name: z.string().min(1).max(80).optional(),
+    timezone: z.string().min(1).max(60).optional(),
+    open_hour: z.string().regex(/^\d{2}:\d{2}$/).optional(),
+    close_hour: z.string().regex(/^\d{2}:\d{2}$/).optional(),
+    min_duration_minutes: z.coerce.number().int().min(30).max(720).optional(),
+    max_duration_minutes: z.coerce.number().int().min(60).max(1440).optional(),
+    buffer_before_minutes: z.coerce.number().int().min(0).max(120).optional(),
+    buffer_after_minutes: z.coerce.number().int().min(0).max(120).optional(),
+    max_bookings_per_apt_month: z.coerce.number().int().min(1).max(31).optional(),
+    max_guests: z.coerce.number().int().min(1).max(500).optional(),
+    require_admin_approval: z.boolean().optional(),
+    nuki_mode: z.enum(['keypad_pin', 'app_invite', 'disabled']).optional(),
+    show_apartment_on_calendar: z.boolean().optional(),
+    post_booking_reminder_minutes: z.coerce.number().int().min(-60).max(240).optional(),
+    photo_overdue_minutes: z.coerce.number().int().min(30).max(1440).optional(),
+    rules_markdown: z.string().max(4000).optional(),
+  }),
+});
+
+const patchResidentSchema = z.object({
+  type: z.literal('resident'),
+  resident: z.object({
+    resident_id: z.string().min(2).max(40),
+    full_name: z.string().min(2).max(80),
+    apartment: z.string().min(1).max(20),
+    email: z.string().email(),
+    phone_e164: z.string().min(6).max(25),
+    role: z.enum(['resident', 'admin']),
+    status: z.enum(['active', 'pending', 'suspended']),
+    preferred_channel: z.enum(['email', 'whatsapp', 'both']).default('email'),
+    notes: z.string().max(200).default(''),
+  }),
+});
+
+export async function GET() {
+  const session = await getSessionFromRequest();
+  if (!session || session.role !== 'admin') {
+    return NextResponse.json({ error: 'Admin access required' }, { status: 403 });
+  }
+
+  const repo = getRepository();
+  const [settings, residents, bookings, checkpoints, photos, auditLogs, lockHealth] =
+    await Promise.all([
+      repo.getSettings(),
+      repo.listResidents(),
+      repo.listBookings(),
+      repo.listCheckpoints(),
+      repo.listPhotos(),
+      repo.listAuditLogs(40),
+      getNukiClient()
+        .getLockHealth()
+        .catch((err) => ({
+          configured: true,
+          mockMode: false,
+          smartlockId: getConfig().NUKI_SMARTLOCK_ID || '',
+          name: 'Unreachable Nuki Lock',
+          online: false,
+          batteryCharge: null,
+          batteryCritical: false,
+          keypadPaired: false,
+          activeAuthCount: 0,
+          stateName: `Error: ${String(err)}`,
+        })),
+    ]);
+
+  const sortedBookings = [...bookings].sort((a, b) => b.start_iso.localeCompare(a.start_iso));
+
+  return NextResponse.json({
+    demoMode: getConfig().DEMO_MODE,
+    spreadsheetUrl: getConfig().GOOGLE_SPREADSHEET_ID
+      ? `https://docs.google.com/spreadsheets/d/${getConfig().GOOGLE_SPREADSHEET_ID}/edit`
+      : null,
+    settings,
+    residents,
+    bookings: sortedBookings,
+    checkpoints,
+    photos,
+    auditLogs,
+    lockHealth,
+  });
+}
+
+export async function PATCH(req: NextRequest) {
+  const session = await getSessionFromRequest();
+  if (!session || session.role !== 'admin') {
+    return NextResponse.json({ error: 'Admin access required' }, { status: 403 });
+  }
+
+  const json = await req.json();
+  const repo = getRepository();
+
+  if (json?.type === 'settings') {
+    const parsed = patchSettingsSchema.safeParse(json);
+    if (!parsed.success) {
+      return NextResponse.json(
+        { error: parsed.error.issues[0]?.message || 'Invalid settings' },
+        { status: 400 }
+      );
+    }
+    const updated = await repo.updateSettings(parsed.data.settings);
+    await repo.appendAudit({
+      timestamp: new Date().toISOString(),
+      actor_id: session.resident_id,
+      action: 'SETTINGS_UPDATED',
+      booking_id: '',
+      status: 'ok',
+      details: `Updated keys: ${Object.keys(parsed.data.settings).join(', ')}`,
+    });
+    return NextResponse.json({ ok: true, settings: updated });
+  }
+
+  if (json?.type === 'resident') {
+    const parsed = patchResidentSchema.safeParse(json);
+    if (!parsed.success) {
+      return NextResponse.json(
+        { error: parsed.error.issues[0]?.message || 'Invalid resident record' },
+        { status: 400 }
+      );
+    }
+    const saved = await repo.upsertResident(parsed.data.resident);
+    await repo.appendAudit({
+      timestamp: new Date().toISOString(),
+      actor_id: session.resident_id,
+      action: 'RESIDENT_UPSERTED',
+      booking_id: '',
+      status: 'ok',
+      details: `${saved.full_name} (Apt ${saved.apartment})`,
+    });
+    return NextResponse.json({ ok: true, resident: saved });
+  }
+
+  return NextResponse.json({ error: 'Unsupported patch type' }, { status: 400 });
+}

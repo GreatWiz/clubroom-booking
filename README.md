@@ -1,36 +1,43 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# Club Room Booking System
 
-## Getting Started
+A mobile-first PWA for multi-apartment building residents to reserve their shared Club Room, backed by **Google Sheets** + private **Google Drive** storage, with **Nuki Smart Lock** temporary access (both **Keypad 6-digit PIN** and **App Invite** modes), **Email** notifications (with `.ics` invites and post-booking reminders), and an **automated step-by-step Before & After Photo Wizard**.
 
-First, run the development server:
+## Key Features
+- **Google Sheets Backend:** Committee-editable tabs (`Residents`, `Bookings`, `Settings`, `PhotoCheckpoints`, `InspectionPhotos`, `AuditLog`) bootstrapped in one command via `npm run sheet:init`.
+- **Passwordless Email / Phone Login:** 6-digit HMAC-signed OTP verification with 30-day sessions.
+- **Nuki Smart Lock Integration:** Supports both **Keypad PIN (`type: 13`)** and **App Invite (`type: 0`, auto-scheduled 24h before start)**, instant cancellation revocation, lock health monitoring, and daily expired-key cleanup.
+- **Guided Before & After Photo Wizard:** Step-by-step mobile camera walkthrough (`Step 1 of N`) with client-side image compression and automatic Before-photo reference during Check-Out. Residents never see or interact with Google Drive — photos are streamed securely inside the app via `/api/photos/[photoId]`.
+- **Post-Booking Reminders & Accountability:** Automated check-out reminder at booking end with a 1-tap Photo Wizard link, plus committee alerts if After photos become overdue.
+- **Pluggable Notifications:** Email ready out of the box (Resend or Gmail SMTP); `src/lib/notifications/whatsapp.ts` is pre-wired for future Meta Cloud API or self-hosted phone-bridge webhook delivery.
+
+## Quick Start (Sandbox / Demo Mode)
 
 ```bash
+cp .env.example .env.local
+npm install
 npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+Visit `http://localhost:3000` and sign in with a pre-seeded demo account (`dana@oakwood.house` for resident, `admin@oakwood.house` for committee admin).
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+## Live Interactive Preview (GitHub Pages)
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+An interactive browser-local preview (calendar, ordering modal, simulated Nuki Keypad PINs, guided Before/After Photo Wizard, and Committee Console) is deployed automatically via GitHub Actions to:
 
-## Learn More
+**https://greatwiz.github.io/clubroom-booking/**
 
-To learn more about Next.js, take a look at the following resources:
+> **Note:** GitHub Pages hosts static files only, so data in the GitHub Pages preview is stored locally in your browser's `localStorage`. For production use across all building residents (real Google Sheets, private Google Drive storage, Nuki Web API, and automated Email/Cron reminders), deploy this exact repository to **Vercel Hobby (\$0/month)**.
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+## Scripts
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+| Command | Purpose |
+| :--- | :--- |
+| `npm run dev` | Start local development server |
+| `npm test` | Run Vitest unit & integration suite |
+| `npm run typecheck` | Run TypeScript compiler check |
+| `npm run build` | Build production Next.js server bundle (Vercel / Docker) |
+| `npm run build:pages` | Build static GitHub Pages interactive preview bundle into `out/` |
+| `npm run sheet:init` | Bootstrap all 6 tabs, headers, settings & starter photo checkpoints on your Google Sheet |
+| `npm run nuki:list` | List Smart Locks on your Nuki Web account to find `NUKI_SMARTLOCK_ID` |
 
-## Deploy on Vercel
-
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
-
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+See [`docs/SETUP_GUIDE.md`](./docs/SETUP_GUIDE.md) for complete Google Cloud, Nuki, Email, and \$0 Vercel deployment instructions.

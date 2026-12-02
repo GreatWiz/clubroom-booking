@@ -1,0 +1,626 @@
+'use client';
+
+import type {
+  AuditLogEntry,
+  Booking,
+  BuildingSettings,
+  InspectionPhoto,
+  PhotoCheckpoint,
+  PhotoStage,
+  PublicCalendarEvent,
+  Resident,
+} from '@/lib/types';
+import { DEFAULT_CHECKPOINTS, DEFAULT_SETTINGS } from '@/lib/types';
+
+interface StaticDemoDb {
+  settings: BuildingSettings;
+  residents: Resident[];
+  bookings: Booking[];
+  checkpoints: PhotoCheckpoint[];
+  photos: InspectionPhoto[];
+  photoDataUrls: Record<string, string>; // photo_id -> data:image/jpeg;base64,...
+  auditLogs: AuditLogEntry[];
+  sessionResidentId: string | null;
+  pendingOtp?: { residentId: string; code: string; token: string };
+}
+
+const STORAGE_KEY = 'clubroom_static_demo_v1';
+
+function buildSeedDb(): StaticDemoDb {
+  const today = new Date();
+  const fmt = (d: Date) => d.toISOString().slice(0, 10);
+  const tomorrow = fmt(new Date(today.getTime() + 24 * 60 * 60 * 1000));
+  const nextWeek = fmt(new Date(today.getTime() + 4 * 24 * 60 * 60 * 1000));
+  const nowIso = today.toISOString();
+
+  return {
+    settings: { ...DEFAULT_SETTINGS },
+    residents: [
+      {
+        resident_id: 'RES-ADMIN',
+        full_name: 'Maya Levi (Committee)',
+        apartment: '1A',
+        email: 'admin@oakwood.house',
+        phone_e164: '+972501111111',
+        role: 'admin',
+        status: 'active',
+        preferred_channel: 'email',
+        notes: 'Building committee chair',
+      },
+      {
+        resident_id: 'RES-001',
+        full_name: 'Dana Cohen',
+        apartment: '4B',
+        email: 'dana@oakwood.house',
+        phone_e164: '+972502222222',
+        role: 'resident',
+        status: 'active',
+        preferred_channel: 'email',
+        notes: 'Owner',
+      },
+      {
+        resident_id: 'RES-002',
+        full_name: 'Omer Shapiro',
+        apartment: '7C',
+        email: 'omer@oakwood.house',
+        phone_e164: '+972503333333',
+        role: 'resident',
+        status: 'active',
+        preferred_channel: 'email',
+        notes: 'Tenant',
+      },
+    ],
+    bookings: [
+      {
+        booking_id: `BK-${tomorrow.replace(/-/g, '')}-DEMO1`,
+        resident_id: 'RES-001',
+        apartment: '4B',
+        resident_name: 'Dana Cohen',
+        date: tomorrow,
+        start_time: '18:00',
+        end_time: '21:00',
+        start_iso: `${tomorrow}T18:00:00.000Z`,
+        end_iso: `${tomorrow}T21:00:00.000Z`,
+        event_title: 'Family Birthday Dinner',
+        guests_count: 14,
+        status: 'confirmed',
+        nuki_auth_id: 'demo-auth-1',
+        nuki_auth_type: 'keypad_pin',
+        nuki_access_code: '482917',
+        nuki_status: 'issued',
+        before_photos_status: 'not_started',
+        after_photos_status: 'not_started',
+        post_booking_reminder_sent: false,
+        overdue_alert_sent: false,
+        created_at: nowIso,
+        updated_at: nowIso,
+        admin_notes: '',
+      },
+      {
+        booking_id: `BK-${nextWeek.replace(/-/g, '')}-DEMO2`,
+        resident_id: 'RES-002',
+        apartment: '7C',
+        resident_name: 'Omer Shapiro',
+        date: nextWeek,
+        start_time: '16:00',
+        end_time: '19:30',
+        start_iso: `${nextWeek}T16:00:00.000Z`,
+        end_iso: `${nextWeek}T19:30:00.000Z`,
+        event_title: 'Kids Playdate & Board Games',
+        guests_count: 10,
+        status: 'confirmed',
+        nuki_auth_id: 'demo-auth-2',
+        nuki_auth_type: 'keypad_pin',
+        nuki_access_code: '739154',
+        nuki_status: 'issued',
+        before_photos_status: 'not_started',
+        after_photos_status: 'not_started',
+        post_booking_reminder_sent: false,
+        overdue_alert_sent: false,
+        created_at: nowIso,
+        updated_at: nowIso,
+        admin_notes: '',
+      },
+    ],
+    checkpoints: [...DEFAULT_CHECKPOINTS],
+    photos: [],
+    photoDataUrls: {},
+    auditLogs: [
+      {
+        timestamp: nowIso,
+        actor_id: 'SYSTEM',
+        action: 'STATIC_DEMO_INIT',
+        booking_id: '',
+        status: 'ok',
+        details: 'Initialized browser-local GitHub Pages preview',
+      },
+    ],
+    sessionResidentId: 'RES-001',
+  };
+}
+
+function loadDb(): StaticDemoDb {
+  if (typeof window === 'undefined') return buildSeedDb();
+  try {
+    const raw = window.localStorage.getItem(STORAGE_KEY);
+    if (!raw) {
+      const seed = buildSeedDb();
+      saveDb(seed);
+      return seed;
+    }
+    return JSON.parse(raw) as StaticDemoDb;
+  } catch {
+    const seed = buildSeedDb();
+    saveDb(seed);
+    return seed;
+  }
+}
+
+function saveDb(db: StaticDemoDb): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(db));
+  } catch {
+    // localStorage quota exceeded on very large photo sets
+  }
+}
+
+function generateDemoNukiPin(): string {
+  while (true) {
+    let pin = '';
+    for (let i = 0; i < 6; i++) {
+      pin += String(1 + Math.floor(Math.random() * 9));
+    }
+    if (!pin.startsWith('12')) return pin;
+  }
+}
+
+function fileToDataUrl(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result || ''));
+    reader.onerror = reject;
+    reader.readAsDataURL(file);
+  });
+}
+
+function jsonResponse(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { 'Content-Type': 'application/json' },
+  });
+}
+
+function getStageCheckpoints(checkpoints: PhotoCheckpoint[], stage: PhotoStage): PhotoCheckpoint[] {
+  return checkpoints
+    .filter((c) => c.active && (stage === 'booking' ? c.stage === 'booking' : c.stage === stage || c.stage === 'both'))
+    .sort((a, b) => a.sort_order - b.sort_order);
+}
+
+function computePhotoStatus(
+  checkpoints: PhotoCheckpoint[],
+  photos: InspectionPhoto[],
+  stage: 'before' | 'after'
+): Booking['before_photos_status'] {
+  const applicable = getStageCheckpoints(checkpoints, stage);
+  if (applicable.length === 0) return 'complete';
+  const uploaded = new Set(photos.filter((p) => p.stage === stage).map((p) => p.checkpoint_id));
+  if (uploaded.size === 0) return 'not_started';
+  const reqDone = applicable.filter((c) => c.required).every((c) => uploaded.has(c.checkpoint_id));
+  return reqDone ? 'complete' : 'partial';
+}
+
+export function getStaticPhotoDataUrl(photoId: string): string | null {
+  const db = loadDb();
+  return db.photoDataUrls[photoId] ?? null;
+}
+
+export function buildStaticBookingIcs(bookingId: string): string | null {
+  const db = loadDb();
+  const b = db.bookings.find((x) => x.booking_id === bookingId);
+  if (!b) return null;
+  const fmt = (iso: string) => new Date(iso).toISOString().replace(/[-:]/g, '').replace(/\.\d{3}Z$/, 'Z');
+  return [
+    'BEGIN:VCALENDAR',
+    'VERSION:2.0',
+    'PRODID:-//ClubRoomBooking//EN',
+    'BEGIN:VEVENT',
+    `UID:${b.booking_id}@clubroom.local`,
+    `DTSTAMP:${fmt(new Date().toISOString())}`,
+    `DTSTART:${fmt(b.start_iso)}`,
+    `DTEND:${fmt(b.end_iso)}`,
+    `SUMMARY:${db.settings.building_name} Club Room — ${b.event_title || `Apt ${b.apartment}`}`,
+    `DESCRIPTION:Door Keypad PIN: ${b.nuki_access_code || 'See app'}`,
+    'END:VEVENT',
+    'END:VCALENDAR',
+  ].join('\r\n');
+}
+
+export async function handleStaticDemoApi(path: string, init?: RequestInit): Promise<Response> {
+  const method = (init?.method || 'GET').toUpperCase();
+  const url = new URL(path, 'http://local.demo');
+  const pathname = url.pathname;
+  const db = loadDb();
+  const current = db.residents.find((r) => r.resident_id === db.sessionResidentId) ?? null;
+
+  // --- AUTH ---
+  if (pathname === '/api/auth/me' && method === 'GET') {
+    return jsonResponse({
+      authenticated: Boolean(current),
+      demoMode: true,
+      staticDemo: true,
+      buildingName: db.settings.building_name,
+      resident: current ?? undefined,
+    });
+  }
+
+  if (pathname === '/api/auth/logout' && method === 'POST') {
+    db.sessionResidentId = null;
+    saveDb(db);
+    return jsonResponse({ ok: true });
+  }
+
+  if (pathname === '/api/auth/request-otp' && method === 'POST') {
+    const body = JSON.parse(String(init?.body || '{}')) as { identifier?: string };
+    const id = (body.identifier || '').trim().toLowerCase();
+    const digits = id.replace(/[^\d+]/g, '');
+    const match = db.residents.find(
+      (r) =>
+        r.email.toLowerCase() === id ||
+        r.phone_e164.replace(/[^\d+]/g, '') === (digits.startsWith('+') ? digits : `+${digits}`)
+    );
+    if (!match || match.status !== 'active') {
+      return jsonResponse(
+        {
+          error:
+            'Resident not found in demo directory. Try admin@oakwood.house, dana@oakwood.house, or +972503333333.',
+        },
+        404
+      );
+    }
+    const code = String(100000 + Math.floor(Math.random() * 900000));
+    const token = `demo-otp-${Date.now()}`;
+    db.pendingOtp = { residentId: match.resident_id, code, token };
+    saveDb(db);
+    return jsonResponse({
+      ok: true,
+      challengeToken: token,
+      channel: 'email',
+      maskedDestination: match.email.replace(/(^.).+(@.+)/, '$1***$2'),
+      demoCode: code,
+    });
+  }
+
+  if (pathname === '/api/auth/verify-otp' && method === 'POST') {
+    const body = JSON.parse(String(init?.body || '{}')) as { challengeToken?: string; code?: string };
+    if (!db.pendingOtp || db.pendingOtp.token !== body.challengeToken || db.pendingOtp.code !== body.code) {
+      return jsonResponse({ error: 'Invalid verification code.' }, 401);
+    }
+    const resident = db.residents.find((r) => r.resident_id === db.pendingOtp?.residentId);
+    if (!resident) return jsonResponse({ error: 'Resident not found.' }, 404);
+    db.sessionResidentId = resident.resident_id;
+    db.pendingOtp = undefined;
+    saveDb(db);
+    return jsonResponse({ ok: true, resident, token: 'static-demo-token' });
+  }
+
+  // --- BOOKINGS ---
+  if (pathname === '/api/bookings' && method === 'GET') {
+    const calendar: PublicCalendarEvent[] = db.bookings
+      .filter((b) => b.status === 'confirmed' || b.status === 'pending')
+      .map((b) => {
+        const isMine = Boolean(current && b.resident_id === current.resident_id);
+        const isAdmin = current?.role === 'admin';
+        const showApt = isMine || isAdmin || db.settings.show_apartment_on_calendar;
+        return {
+          booking_id: b.booking_id,
+          date: b.date,
+          start_time: b.start_time,
+          end_time: b.end_time,
+          start_iso: b.start_iso,
+          end_iso: b.end_iso,
+          status: b.status,
+          label: isMine
+            ? b.event_title || `Your Booking (Apt ${b.apartment})`
+            : showApt
+              ? `Reserved · Apt ${b.apartment}`
+              : 'Reserved',
+          is_mine: isMine,
+          apartment: showApt ? b.apartment : undefined,
+        };
+      });
+
+    const myBookings = current
+      ? db.bookings
+          .filter((b) => b.resident_id === current.resident_id)
+          .sort((a, b) => b.start_iso.localeCompare(a.start_iso))
+      : [];
+
+    return jsonResponse({
+      settings: db.settings,
+      calendar,
+      myBookings,
+      checkpoints: db.checkpoints.filter((c) => c.active),
+    });
+  }
+
+  if (pathname === '/api/bookings' && method === 'POST') {
+    if (!current) return jsonResponse({ error: 'Please sign in first.' }, 401);
+    const body = JSON.parse(String(init?.body || '{}')) as {
+      date: string;
+      start_time: string;
+      end_time: string;
+      event_title?: string;
+      guests_count?: number;
+      accepted_rules?: boolean;
+    };
+    if (!body.accepted_rules) return jsonResponse({ error: 'Please accept the house rules.' }, 400);
+    if (body.end_time <= body.start_time) {
+      return jsonResponse({ error: 'End time must be after start time.' }, 400);
+    }
+
+    const startIso = `${body.date}T${body.start_time}:00.000Z`;
+    const endIso = `${body.date}T${body.end_time}:00.000Z`;
+    const sMs = new Date(startIso).getTime();
+    const eMs = new Date(endIso).getTime();
+    const bufBefore = db.settings.buffer_before_minutes * 60_000;
+    const bufAfter = db.settings.buffer_after_minutes * 60_000;
+
+    for (const ex of db.bookings) {
+      if (ex.status !== 'confirmed' && ex.status !== 'pending') continue;
+      const exS = new Date(ex.start_iso).getTime();
+      const exE = new Date(ex.end_iso).getTime();
+      if (sMs - bufBefore < exE && eMs + bufAfter > exS) {
+        return jsonResponse(
+          { error: `Conflicts with existing booking (${ex.start_time}–${ex.end_time}).` },
+          409
+        );
+      }
+    }
+
+    if (current.role !== 'admin') {
+      const month = body.date.slice(0, 7);
+      const count = db.bookings.filter(
+        (b) =>
+          b.apartment === current.apartment &&
+          b.date.slice(0, 7) === month &&
+          (b.status === 'confirmed' || b.status === 'pending' || b.status === 'completed')
+      ).length;
+      if (count >= db.settings.max_bookings_per_apt_month) {
+        return jsonResponse(
+          { error: `Apartment ${current.apartment} reached the monthly limit of ${db.settings.max_bookings_per_apt_month} bookings.` },
+          409
+        );
+      }
+    }
+
+    const nowIso = new Date().toISOString();
+    const status: Booking['status'] = db.settings.require_admin_approval ? 'pending' : 'confirmed';
+    const mode = db.settings.nuki_mode;
+    const booking: Booking = {
+      booking_id: `BK-${body.date.replace(/-/g, '')}-${Math.random().toString(16).slice(2, 6).toUpperCase()}`,
+      resident_id: current.resident_id,
+      apartment: current.apartment,
+      resident_name: current.full_name,
+      date: body.date,
+      start_time: body.start_time,
+      end_time: body.end_time,
+      start_iso: startIso,
+      end_iso: endIso,
+      event_title: (body.event_title || 'Private Gathering').slice(0, 80),
+      guests_count: Number(body.guests_count || 10),
+      status,
+      nuki_auth_id: status === 'confirmed' && mode !== 'disabled' ? `demo-auth-${Date.now()}` : '',
+      nuki_auth_type: mode === 'disabled' ? 'none' : mode,
+      nuki_access_code:
+        status === 'confirmed' && mode === 'keypad_pin'
+          ? generateDemoNukiPin()
+          : status === 'confirmed' && mode === 'app_invite'
+            ? 'NUKI-APP-INVITE-DEMO'
+            : '',
+      nuki_status:
+        mode === 'disabled' ? 'not_required' : status === 'confirmed' ? 'issued' : 'scheduled',
+      before_photos_status: 'not_started',
+      after_photos_status: 'not_started',
+      post_booking_reminder_sent: false,
+      overdue_alert_sent: false,
+      created_at: nowIso,
+      updated_at: nowIso,
+      admin_notes: '',
+    };
+    db.bookings.push(booking);
+    saveDb(db);
+    return jsonResponse({ ok: true, booking }, 201);
+  }
+
+  // --- SINGLE BOOKING PHOTOS ---
+  const photosMatch = /^\/api\/bookings\/([^/]+)\/photos$/.exec(pathname);
+  if (photosMatch) {
+    if (!current) return jsonResponse({ error: 'Please sign in first.' }, 401);
+    const bookingId = decodeURIComponent(photosMatch[1]);
+    const booking = db.bookings.find((b) => b.booking_id === bookingId);
+    if (!booking) return jsonResponse({ error: 'Booking not found' }, 404);
+    if (current.role !== 'admin' && booking.resident_id !== current.resident_id) {
+      return jsonResponse({ error: 'Forbidden' }, 403);
+    }
+
+    if (method === 'GET') {
+      const stage = (url.searchParams.get('stage') || 'before') as PhotoStage;
+      return jsonResponse({
+        booking,
+        stage,
+        checkpoints: getStageCheckpoints(db.checkpoints, stage),
+        photos: db.photos.filter((p) => p.booking_id === bookingId),
+      });
+    }
+
+    if (method === 'POST' && init?.body instanceof FormData) {
+      const fd = init.body;
+      const file = fd.get('file');
+      const checkpointId = String(fd.get('checkpoint_id') || '');
+      const stage = String(fd.get('stage') || 'before') as PhotoStage;
+      const residentNote = String(fd.get('resident_note') || '');
+      if (!(file instanceof File)) return jsonResponse({ error: 'No image uploaded' }, 400);
+
+      const cp = db.checkpoints.find((c) => c.checkpoint_id === checkpointId);
+      if (!cp) return jsonResponse({ error: 'Invalid checkpoint' }, 400);
+
+      const dataUrl = await fileToDataUrl(file);
+      const photoId = `PHO-${Math.random().toString(16).slice(2, 8).toUpperCase()}`;
+      const photo: InspectionPhoto = {
+        photo_id: photoId,
+        booking_id: bookingId,
+        checkpoint_id: checkpointId,
+        checkpoint_label: cp.label,
+        stage,
+        storage_file_id: photoId,
+        uploaded_by: current.resident_id,
+        uploaded_at: new Date().toISOString(),
+        resident_note: residentNote,
+        admin_review_status: 'pending',
+      };
+
+      const existingIdx = db.photos.findIndex(
+        (p) => p.booking_id === bookingId && p.checkpoint_id === checkpointId && p.stage === stage
+      );
+      if (existingIdx === -1) db.photos.push(photo);
+      else db.photos[existingIdx] = photo;
+      db.photoDataUrls[photoId] = dataUrl;
+
+      const bPhotos = db.photos.filter((p) => p.booking_id === bookingId);
+      if (stage === 'before') {
+        booking.before_photos_status = computePhotoStatus(db.checkpoints, bPhotos, 'before');
+      } else if (stage === 'after') {
+        booking.after_photos_status = computePhotoStatus(db.checkpoints, bPhotos, 'after');
+      }
+      saveDb(db);
+      return jsonResponse({ ok: true, photo, photoUrl: `/api/photos/${photoId}`, booking });
+    }
+  }
+
+  // --- SINGLE BOOKING APPROVE/REJECT/DELETE ---
+  const singleBookingMatch = /^\/api\/bookings\/([^/]+)$/.exec(pathname);
+  if (singleBookingMatch) {
+    if (!current) return jsonResponse({ error: 'Unauthorized' }, 401);
+    const bookingId = decodeURIComponent(singleBookingMatch[1]);
+    const booking = db.bookings.find((b) => b.booking_id === bookingId);
+    if (!booking) return jsonResponse({ error: 'Booking not found' }, 404);
+
+    if (method === 'DELETE') {
+      if (current.role !== 'admin' && booking.resident_id !== current.resident_id) {
+        return jsonResponse({ error: 'Forbidden' }, 403);
+      }
+      booking.status = 'cancelled';
+      if (booking.nuki_status === 'issued') booking.nuki_status = 'revoked';
+      saveDb(db);
+      return jsonResponse({ ok: true, booking });
+    }
+
+    if (method === 'PATCH') {
+      if (current.role !== 'admin') return jsonResponse({ error: 'Admin required' }, 403);
+      const body = JSON.parse(String(init?.body || '{}')) as { action: 'approve' | 'reject' };
+      if (body.action === 'reject') {
+        booking.status = 'rejected';
+      } else {
+        booking.status = 'confirmed';
+        if (db.settings.nuki_mode === 'keypad_pin') {
+          booking.nuki_access_code = generateDemoNukiPin();
+          booking.nuki_status = 'issued';
+        } else if (db.settings.nuki_mode === 'app_invite') {
+          booking.nuki_access_code = 'NUKI-APP-INVITE-DEMO';
+          booking.nuki_status = 'issued';
+        }
+      }
+      saveDb(db);
+      return jsonResponse({ ok: true, booking });
+    }
+  }
+
+  // --- PHOTO REVIEW ---
+  const photoReviewMatch = /^\/api\/photos\/([^/]+)$/.exec(pathname);
+  if (photoReviewMatch && method === 'PATCH') {
+    if (!current || current.role !== 'admin') return jsonResponse({ error: 'Admin required' }, 403);
+    const photoId = decodeURIComponent(photoReviewMatch[1]);
+    const body = JSON.parse(String(init?.body || '{}')) as {
+      admin_review_status: InspectionPhoto['admin_review_status'];
+    };
+    const photo = db.photos.find((p) => p.photo_id === photoId);
+    if (!photo) return jsonResponse({ error: 'Photo not found' }, 404);
+    photo.admin_review_status = body.admin_review_status;
+    saveDb(db);
+    return jsonResponse({ ok: true, photo });
+  }
+
+  // --- CHECKPOINTS ---
+  if (pathname === '/api/checkpoints') {
+    if (method === 'GET') return jsonResponse({ checkpoints: db.checkpoints });
+    if (method === 'PUT') {
+      if (!current || current.role !== 'admin') return jsonResponse({ error: 'Admin required' }, 403);
+      const body = JSON.parse(String(init?.body || '{}')) as { checkpoints: PhotoCheckpoint[] };
+      db.checkpoints = body.checkpoints;
+      saveDb(db);
+      return jsonResponse({ ok: true, checkpoints: db.checkpoints });
+    }
+  }
+
+  // --- ADMIN OVERVIEW ---
+  if (pathname === '/api/admin/overview') {
+    if (!current || current.role !== 'admin') {
+      return jsonResponse({ error: 'Committee admin access required. Sign in as admin@oakwood.house.' }, 403);
+    }
+    if (method === 'GET') {
+      return jsonResponse({
+        demoMode: true,
+        spreadsheetUrl: null,
+        settings: db.settings,
+        residents: db.residents,
+        bookings: [...db.bookings].sort((a, b) => b.start_iso.localeCompare(a.start_iso)),
+        checkpoints: db.checkpoints,
+        photos: db.photos,
+        auditLogs: db.auditLogs,
+        lockHealth: {
+          configured: false,
+          mockMode: true,
+          smartlockId: 'DEMO-LOCK-01',
+          name: 'Club Room Door (GitHub Pages Simulator)',
+          online: true,
+          batteryCharge: 88,
+          batteryCritical: false,
+          keypadPaired: true,
+          activeAuthCount: db.bookings.filter((b) => b.nuki_status === 'issued').length,
+          stateName: 'Locked',
+        },
+      });
+    }
+    if (method === 'PATCH') {
+      const body = JSON.parse(String(init?.body || '{}')) as
+        | { type: 'settings'; settings: Partial<BuildingSettings> }
+        | { type: 'resident'; resident: Resident };
+      if (body.type === 'settings') {
+        db.settings = { ...db.settings, ...body.settings };
+        saveDb(db);
+        return jsonResponse({ ok: true, settings: db.settings });
+      }
+      if (body.type === 'resident') {
+        db.residents.push(body.resident);
+        saveDb(db);
+        return jsonResponse({ ok: true, resident: body.resident });
+      }
+    }
+  }
+
+  if (pathname === '/api/cron/sync') {
+    return jsonResponse({
+      ok: true,
+      summary: {
+        scheduledInvitesIssued: 0,
+        postBookingRemindersSent: 0,
+        overduePhotosFlagged: 0,
+        expiredNukiCleanedUp: 0,
+        bookingsCompleted: 0,
+      },
+    });
+  }
+
+  return jsonResponse({ error: `Unsupported demo endpoint: ${method} ${pathname}` }, 404);
+}
