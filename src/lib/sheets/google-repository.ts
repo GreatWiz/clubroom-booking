@@ -308,6 +308,45 @@ export class GoogleSheetsRepository implements DataRepository {
     return updated;
   }
 
+  async getTexts(): Promise<Record<string, string>> {
+    const cached = this.getCached<Record<string, string>>('texts');
+    if (cached) return cached;
+    try {
+      const rows = await this.readTab(SHEET_TABS.TEXTS);
+      const map: Record<string, string> = {};
+      for (const row of rows) {
+        if (row[0] && row[1] !== undefined) {
+          map[row[0].trim()] = row[1];
+        }
+      }
+      this.setCached('texts', map);
+      return map;
+    } catch {
+      return {};
+    }
+  }
+
+  async saveTexts(texts: Record<string, string>): Promise<Record<string, string>> {
+    const rows = Object.entries(texts)
+      .filter(([, v]) => typeof v === 'string' && v.trim().length > 0)
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([k, v]) => [k, v]);
+    await this.sheets.spreadsheets.values.clear({
+      spreadsheetId: this.spreadsheetId,
+      range: `${SHEET_TABS.TEXTS}!A2:B`,
+    });
+    if (rows.length > 0) {
+      await this.sheets.spreadsheets.values.update({
+        spreadsheetId: this.spreadsheetId,
+        range: `${SHEET_TABS.TEXTS}!A2:B${rows.length + 1}`,
+        valueInputOption: 'RAW',
+        requestBody: { values: rows },
+      });
+    }
+    this.invalidate('texts');
+    return Object.fromEntries(rows);
+  }
+
   async appendAudit(entry: AuditLogEntry): Promise<void> {
     await this.sheets.spreadsheets.values.append({
       spreadsheetId: this.spreadsheetId,

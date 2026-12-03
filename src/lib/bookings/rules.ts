@@ -97,28 +97,31 @@ export function computeNukiAccessWindow(
   };
 }
 
+import { DEFAULT_TEXTS, formatText } from '@/lib/i18n/texts';
+
 export function validateBookingCandidate(
   candidate: CreateBookingCandidate,
   resident: Resident,
   existingBookings: Booking[],
   settings: BuildingSettings,
-  now = new Date()
+  now = new Date(),
+  texts: Record<string, string> = DEFAULT_TEXTS
 ): ValidationResult {
   if (!candidate.accepted_rules) {
-    return { valid: false, error: 'יש לאשר את תקנון מועדון הדיירים לפני ההזמנה.' };
+    return { valid: false, error: formatText(texts, 'errors.acceptRules') };
   }
 
   if (!/^\d{4}-\d{2}-\d{2}$/.test(candidate.date)) {
-    return { valid: false, error: 'פורמט תאריך לא תקין.' };
+    return { valid: false, error: formatText(texts, 'errors.invalidDate') };
   }
 
   const startMin = timeToMinutes(candidate.start_time);
   const endMin = timeToMinutes(candidate.end_time);
   if (startMin < 0 || endMin < 0) {
-    return { valid: false, error: 'שעת התחלה או סיום לא תקינה.' };
+    return { valid: false, error: formatText(texts, 'errors.invalidTime') };
   }
   if (endMin <= startMin) {
-    return { valid: false, error: 'שעת הסיום חייבת להיות אחרי שעת ההתחלה.' };
+    return { valid: false, error: formatText(texts, 'errors.endBeforeStart') };
   }
 
   const openMin = timeToMinutes(settings.open_hour);
@@ -126,7 +129,10 @@ export function validateBookingCandidate(
   if (startMin < openMin || endMin > closeMin) {
     return {
       valid: false,
-      error: `ניתן להזמין את המועדון בין השעות ${settings.open_hour} ל-${settings.close_hour}.`,
+      error: formatText(texts, 'errors.outsideHours', {
+        open: settings.open_hour,
+        close: settings.close_hour,
+      }),
     };
   }
 
@@ -134,22 +140,23 @@ export function validateBookingCandidate(
   if (durationMin < settings.min_duration_minutes) {
     return {
       valid: false,
-      error: `משך הזמנה מינימלי הוא ${settings.min_duration_minutes} דקות.`,
+      error: formatText(texts, 'errors.minDuration', { min: settings.min_duration_minutes }),
     };
   }
   if (durationMin > settings.max_duration_minutes) {
     return {
       valid: false,
-      error: `משך הזמנה מקסימלי הוא ${settings.max_duration_minutes} דקות (${Math.round(
-        settings.max_duration_minutes / 60
-      )} שעות).`,
+      error: formatText(texts, 'errors.maxDuration', {
+        max: settings.max_duration_minutes,
+        hours: Math.round(settings.max_duration_minutes / 60),
+      }),
     };
   }
 
   if (candidate.guests_count < 1 || candidate.guests_count > settings.max_guests) {
     return {
       valid: false,
-      error: `מספר האורחים חייב להיות בין 1 ל-${settings.max_guests}.`,
+      error: formatText(texts, 'errors.guestsRange', { max: settings.max_guests }),
     };
   }
 
@@ -159,18 +166,17 @@ export function validateBookingCandidate(
   const endMs = new Date(endIso).getTime();
 
   if (startMs < now.getTime() - 5 * 60_000) {
-    return { valid: false, error: 'לא ניתן להזמין מועד שכבר עבר.' };
+    return { valid: false, error: formatText(texts, 'errors.pastTime') };
   }
 
   const maxAdvanceMs = settings.max_advance_days * 24 * 60 * 60 * 1000;
   if (startMs > now.getTime() + maxAdvanceMs) {
     return {
       valid: false,
-      error: `ניתן להזמין עד ${settings.max_advance_days} ימים מראש.`,
+      error: formatText(texts, 'errors.tooFarAhead', { days: settings.max_advance_days }),
     };
   }
 
-  // Overlap check including cleanup buffer between bookings
   const bufferBeforeMs = settings.buffer_before_minutes * 60_000;
   const bufferAfterMs = settings.buffer_after_minutes * 60_000;
   const activeStatuses = new Set(['pending', 'confirmed']);
@@ -183,14 +189,17 @@ export function validateBookingCandidate(
     if (overlaps) {
       return {
         valid: false,
-        error: `השעות מתנגשות עם הזמנה קיימת (${existing.start_time}–${existing.end_time}, כולל מרווח התארגנות של ${settings.buffer_before_minutes} דקות).`,
+        error: formatText(texts, 'errors.conflict', {
+          start: existing.start_time,
+          end: existing.end_time,
+          buffer: settings.buffer_before_minutes,
+        }),
       };
     }
   }
 
-  // Monthly apartment fair-use quota (admins can override)
   if (resident.role !== 'admin') {
-    const targetMonth = candidate.date.slice(0, 7); // YYYY-MM
+    const targetMonth = candidate.date.slice(0, 7);
     const monthlyCount = existingBookings.filter(
       (b) =>
         b.apartment.toLowerCase() === resident.apartment.toLowerCase() &&
@@ -201,7 +210,11 @@ export function validateBookingCandidate(
     if (monthlyCount >= settings.max_bookings_per_apt_month) {
       return {
         valid: false,
-        error: `דירה ${resident.apartment} הגיעה למכסה החודשית של ${settings.max_bookings_per_apt_month} הזמנות בחודש ${targetMonth}.`,
+        error: formatText(texts, 'errors.monthlyQuota', {
+          apt: resident.apartment,
+          limit: settings.max_bookings_per_apt_month,
+          month: targetMonth,
+        }),
       };
     }
   }

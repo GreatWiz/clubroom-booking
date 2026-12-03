@@ -3,7 +3,9 @@
 A mobile-first PWA for multi-apartment building residents to reserve their shared Club Room, backed by **Google Sheets** + private **Google Drive** storage, with **Nuki Smart Lock** temporary access (both **Keypad 6-digit PIN** and **App Invite** modes), **Email** notifications (with `.ics` invites and post-booking reminders), and an **automated step-by-step Before & After Photo Wizard**.
 
 ## Key Features
-- **Google Sheets Backend:** Committee-editable tabs (`Residents`, `Bookings`, `Settings`, `PhotoCheckpoints`, `InspectionPhotos`, `AuditLog`) bootstrapped in one command via `npm run sheet:init`.
+- **Google Sheets Backend:** Committee-editable tabs (`Residents`, `Bookings`, `Settings`, `PhotoCheckpoints`, `InspectionPhotos`, `Texts`, `AuditLog`) bootstrapped in one command via `npm run sheet:init`.
+- **Externalized Editable Texts:** Every UI label, button, error message, and status lives in [`config/texts.he.json`](./config/texts.he.json) and can also be overridden live from the Google Sheet `Texts` tab or the Committee Console without touching code.
+- **Rules PDF Before Booking:** Admins upload a Rules PDF (bundled starter included at `public/sample-rules.pdf`), displayed inline and full-screen to residents right before they agree to book.
 - **Passwordless Email / Phone Login:** 6-digit HMAC-signed OTP verification with 30-day sessions.
 - **Nuki Smart Lock Integration:** Supports both **Keypad PIN (`type: 13`)** and **App Invite (`type: 0`, auto-scheduled 24h before start)**, instant cancellation revocation, lock health monitoring, and daily expired-key cleanup.
 - **Guided Before & After Photo Wizard:** Step-by-step mobile camera walkthrough (`Step 1 of N`) with client-side image compression and automatic Before-photo reference during Check-Out. Residents never see or interact with Google Drive — photos are streamed securely inside the app via `/api/photos/[photoId]`.

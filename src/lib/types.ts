@@ -65,6 +65,9 @@ export interface BuildingSettings {
   post_booking_reminder_minutes: number; // e.g. 0 = right at end, or -15 = 15m before end
   photo_overdue_minutes: number; // e.g. 120 = flag overdue 2h after end
   rules_markdown: string;
+  rules_pdf_enabled: boolean;
+  rules_pdf_file_id: string;
+  rules_pdf_filename: string;
 }
 
 export type CheckpointStage = 'both' | 'before' | 'after' | 'booking';
@@ -137,6 +140,9 @@ export const DEFAULT_SETTINGS: BuildingSettings = {
   photo_overdue_minutes: 120,
   rules_markdown:
     '1. יש להשאיר את מועדון הדיירים נקי ומסודר כפי שהתקבל.\n2. יש לפנות את כל האשפה והמיחזור לפח המרכזי.\n3. יש לכבות מזגנים, מערכת שמע ותאורה לפני היציאה.\n4. יש לשמור על השקט בהתאם לחוקי הבניין החל מהשעה 22:00.\n5. יש להשלים את אשף הצילומים המהיר בכניסה (לפני) וביציאה (אחרי).',
+  rules_pdf_enabled: true,
+  rules_pdf_file_id: '',
+  rules_pdf_filename: 'תקנון-מועדון-הדיירים.pdf',
 };
 
 export const DEFAULT_CHECKPOINTS: PhotoCheckpoint[] = [

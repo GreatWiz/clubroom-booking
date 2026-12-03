@@ -25,6 +25,7 @@ export const SHEET_TABS = {
   SETTINGS: 'Settings',
   PHOTO_CHECKPOINTS: 'PhotoCheckpoints',
   INSPECTION_PHOTOS: 'InspectionPhotos',
+  TEXTS: 'Texts',
   AUDIT_LOG: 'AuditLog',
 } as const;
 
@@ -88,6 +89,7 @@ export const HEADERS = {
     'resident_note',
     'admin_review_status',
   ],
+  TEXTS: ['key', 'value'],
   AUDIT_LOG: ['timestamp', 'actor_id', 'action', 'booking_id', 'status', 'details'],
 } as const;
 
@@ -244,6 +246,9 @@ export function rowsToSettings(rows: string[][]): BuildingSettings {
       DEFAULT_SETTINGS.photo_overdue_minutes
     ),
     rules_markdown: map.get('rules_markdown') || DEFAULT_SETTINGS.rules_markdown,
+    rules_pdf_enabled: toBool(map.get('rules_pdf_enabled'), DEFAULT_SETTINGS.rules_pdf_enabled),
+    rules_pdf_file_id: map.get('rules_pdf_file_id') ?? DEFAULT_SETTINGS.rules_pdf_file_id,
+    rules_pdf_filename: map.get('rules_pdf_filename') || DEFAULT_SETTINGS.rules_pdf_filename,
   };
 }
 
@@ -267,6 +272,9 @@ export function settingsToRows(s: BuildingSettings): string[][] {
     ['post_booking_reminder_minutes', String(s.post_booking_reminder_minutes)],
     ['photo_overdue_minutes', String(s.photo_overdue_minutes)],
     ['rules_markdown', s.rules_markdown],
+    ['rules_pdf_enabled', String(s.rules_pdf_enabled)],
+    ['rules_pdf_file_id', s.rules_pdf_file_id],
+    ['rules_pdf_filename', s.rules_pdf_filename],
   ];
 }
 

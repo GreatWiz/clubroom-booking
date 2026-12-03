@@ -98,6 +98,12 @@ class InMemoryRepo implements DataRepository {
     this.photos[idx] = { ...this.photos[idx], admin_review_status: status };
     return this.photos[idx];
   }
+  texts: Record<string, string> = {};
+  async getTexts() { return this.texts; }
+  async saveTexts(t: Record<string, string>) {
+    this.texts = t;
+    return this.texts;
+  }
   async appendAudit(e: AuditLogEntry) { this.audit.push(e); }
   async listAuditLogs(limit = 50) { return this.audit.slice(-limit); }
 }

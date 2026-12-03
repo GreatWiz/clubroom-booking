@@ -8,6 +8,7 @@ import {
   settingsToRows,
 } from '../src/lib/sheets/schema';
 import { DEFAULT_CHECKPOINTS, DEFAULT_SETTINGS } from '../src/lib/types';
+import { DEFAULT_TEXTS } from '../src/lib/i18n/texts';
 
 function loadEnvFile(filePath: string) {
   if (!fs.existsSync(filePath)) return;
@@ -61,6 +62,7 @@ async function main() {
     { title: SHEET_TABS.SETTINGS, headers: HEADERS.SETTINGS },
     { title: SHEET_TABS.PHOTO_CHECKPOINTS, headers: HEADERS.PHOTO_CHECKPOINTS },
     { title: SHEET_TABS.INSPECTION_PHOTOS, headers: HEADERS.INSPECTION_PHOTOS },
+    { title: SHEET_TABS.TEXTS, headers: HEADERS.TEXTS },
     { title: SHEET_TABS.AUDIT_LOG, headers: HEADERS.AUDIT_LOG },
   ];
 
@@ -127,7 +129,23 @@ async function main() {
     console.log('Seeded default PhotoCheckpoints.');
   }
 
-  // 5. Seed example admin row in Residents only if empty
+  // 5. Seed default Texts only if empty
+  const existingTexts = await sheets.spreadsheets.values.get({
+    spreadsheetId,
+    range: `${SHEET_TABS.TEXTS}!A2:B`,
+  });
+  if (!existingTexts.data.values || existingTexts.data.values.length === 0) {
+    const rows = Object.entries(DEFAULT_TEXTS).map(([k, v]) => [k, v]);
+    await sheets.spreadsheets.values.update({
+      spreadsheetId,
+      range: `${SHEET_TABS.TEXTS}!A2`,
+      valueInputOption: 'RAW',
+      requestBody: { values: rows },
+    });
+    console.log(`Seeded ${rows.length} editable Texts.`);
+  }
+
+  // 6. Seed example admin row in Residents only if empty
   const existingResidents = await sheets.spreadsheets.values.get({
     spreadsheetId,
     range: `${SHEET_TABS.RESIDENTS}!A2:I`,
@@ -141,14 +159,14 @@ async function main() {
         values: [
           [
             'RES-ADMIN',
-            'Committee Admin',
-            '1A',
+            'ועד הבית',
+            '1א',
             'admin@example.com',
-            '+10000000000',
+            '+972500000000',
             'admin',
             'active',
             'email',
-            'Replace with your committee email & phone',
+            'החליפו במייל ובטלפון של נציג הוועד',
           ],
         ],
       },

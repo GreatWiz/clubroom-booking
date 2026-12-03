@@ -18,6 +18,7 @@ interface DemoStore {
   bookings: Booking[];
   checkpoints: PhotoCheckpoint[];
   photos: InspectionPhoto[];
+  texts?: Record<string, string>;
   audit: AuditLogEntry[];
 }
 
@@ -273,6 +274,17 @@ export class DemoFileRepository implements DataRepository {
     store.photos[idx] = { ...store.photos[idx], admin_review_status: status };
     this.save(store);
     return store.photos[idx];
+  }
+
+  async getTexts(): Promise<Record<string, string>> {
+    return { ...(this.load().texts ?? {}) };
+  }
+
+  async saveTexts(texts: Record<string, string>): Promise<Record<string, string>> {
+    const store = this.load();
+    store.texts = { ...texts };
+    this.save(store);
+    return store.texts;
   }
 
   async appendAudit(entry: AuditLogEntry): Promise<void> {

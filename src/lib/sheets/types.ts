@@ -32,6 +32,9 @@ export interface DataRepository {
     status: InspectionPhoto['admin_review_status']
   ): Promise<InspectionPhoto>;
 
+  getTexts(): Promise<Record<string, string>>;
+  saveTexts(texts: Record<string, string>): Promise<Record<string, string>>;
+
   appendAudit(entry: AuditLogEntry): Promise<void>;
   listAuditLogs(limit?: number): Promise<AuditLogEntry[]>;
 }

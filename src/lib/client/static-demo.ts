@@ -11,6 +11,7 @@ import type {
   Resident,
 } from '@/lib/types';
 import { DEFAULT_CHECKPOINTS, DEFAULT_SETTINGS } from '@/lib/types';
+import { DEFAULT_TEXTS, mergeTexts } from '@/lib/i18n/texts';
 
 interface StaticDemoDb {
   settings: BuildingSettings;
@@ -19,12 +20,14 @@ interface StaticDemoDb {
   checkpoints: PhotoCheckpoint[];
   photos: InspectionPhoto[];
   photoDataUrls: Record<string, string>; // photo_id -> data:image/jpeg;base64,...
+  texts?: Record<string, string>;
+  rulesPdfDataUrl?: string;
   auditLogs: AuditLogEntry[];
   sessionResidentId: string | null;
   pendingOtp?: { residentId: string; code: string; token: string };
 }
 
-const STORAGE_KEY = 'clubroom_static_demo_he_v2';
+const STORAGE_KEY = 'clubroom_static_demo_he_v3';
 
 function buildSeedDb(): StaticDemoDb {
   const today = new Date();
@@ -616,6 +619,66 @@ export async function handleStaticDemoApi(path: string, init?: RequestInit): Pro
     }
   }
 
+  if (pathname === '/api/texts') {
+    if (method === 'GET') {
+      const overrides = db.texts ?? {};
+      return jsonResponse({
+        texts: mergeTexts(overrides),
+        overrides,
+        defaults: DEFAULT_TEXTS,
+      });
+    }
+    if (method === 'PUT') {
+      if (!current || current.role !== 'admin') {
+        return jsonResponse({ error: 'נדרשת הרשאת ועד הבית.' }, 403);
+      }
+      const body = JSON.parse(String(init?.body || '{}')) as { texts?: Record<string, string> };
+      const diff: Record<string, string> = {};
+      for (const [k, v] of Object.entries(body.texts ?? {})) {
+        const def = (DEFAULT_TEXTS as Record<string, string>)[k];
+        if (v.trim() && v !== def) diff[k] = v;
+      }
+      db.texts = diff;
+      saveDb(db);
+      return jsonResponse({ ok: true, texts: mergeTexts(diff), overrides: diff });
+    }
+    if (method === 'DELETE') {
+      if (!current || current.role !== 'admin') {
+        return jsonResponse({ error: 'נדרשת הרשאת ועד הבית.' }, 403);
+      }
+      db.texts = {};
+      saveDb(db);
+      return jsonResponse({ ok: true, texts: { ...DEFAULT_TEXTS }, overrides: {} });
+    }
+  }
+
+  if (pathname === '/api/rules-pdf') {
+    if (method === 'POST' && init?.body instanceof FormData) {
+      if (!current || current.role !== 'admin') {
+        return jsonResponse({ error: 'נדרשת הרשאת ועד הבית.' }, 403);
+      }
+      const file = init.body.get('file');
+      if (!(file instanceof File)) return jsonResponse({ error: 'לא נבחר קובץ PDF.' }, 400);
+      const dataUrl = await fileToDataUrl(file);
+      db.rulesPdfDataUrl = dataUrl;
+      db.settings.rules_pdf_enabled = true;
+      db.settings.rules_pdf_file_id = `demo-pdf-${Date.now()}`;
+      db.settings.rules_pdf_filename = file.name || 'תקנון-מועדון-הדיירים.pdf';
+      saveDb(db);
+      return jsonResponse({ ok: true, settings: db.settings });
+    }
+    if (method === 'DELETE') {
+      if (!current || current.role !== 'admin') {
+        return jsonResponse({ error: 'נדרשת הרשאת ועד הבית.' }, 403);
+      }
+      db.rulesPdfDataUrl = undefined;
+      db.settings.rules_pdf_enabled = false;
+      db.settings.rules_pdf_file_id = '';
+      saveDb(db);
+      return jsonResponse({ ok: true, settings: db.settings });
+    }
+  }
+
   if (pathname === '/api/cron/sync') {
     return jsonResponse({
       ok: true,
@@ -630,4 +693,10 @@ export async function handleStaticDemoApi(path: string, init?: RequestInit): Pro
   }
 
   return jsonResponse({ error: `Unsupported demo endpoint: ${method} ${pathname}` }, 404);
+}
+
+export function getStaticRulesPdfUrl(basePath: string): string {
+  const db = loadDb();
+  if (db.rulesPdfDataUrl) return db.rulesPdfDataUrl;
+  return `${basePath}/sample-rules.pdf`;
 }

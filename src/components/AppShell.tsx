@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { CalendarDays, KeyRound, ShieldCheck, LogIn, LogOut } from 'lucide-react';
 import { apiFetch, assetUrl, IS_STATIC_DEMO } from '@/lib/client/api';
+import { useTexts } from '@/components/TextsContext';
 
 export interface AuthState {
   loading: boolean;
@@ -24,11 +25,12 @@ export interface AuthState {
 export function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const router = useRouter();
+  const { t } = useTexts();
   const [auth, setAuth] = useState<AuthState>({
     loading: true,
     authenticated: false,
     demoMode: IS_STATIC_DEMO,
-    buildingName: 'מועדון הדיירים',
+    buildingName: '',
   });
 
   useEffect(() => {
@@ -47,7 +49,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           loading: false,
           authenticated: Boolean(data.authenticated),
           demoMode: Boolean(data.demoMode),
-          buildingName: data.buildingName || 'מועדון הדיירים',
+          buildingName: data.buildingName || '',
           resident: data.resident,
         });
       })
@@ -74,15 +76,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     <div className="app-shell">
       {auth.demoMode && !isWizard && (
         <div className="demo-banner">
-          {IS_STATIC_DEMO ? (
-            <>
-              <strong>תצוגה אינטראקטיבית (GitHub Pages):</strong> הנתונים נשמרים מקומית בדפדפן כדי להתנסות בהזמנה, קודי Nuki, אשף הצילומים ומסך ועד הבית. לפריסת אמת עם Google Sheets ומנעול Nuki חברו ל-Vercel (חינם).
-            </>
-          ) : (
-            <>
-              <strong>מצב הדגמה מקומי:</strong> פועל עם נתוני דמו וסימולטור Nuki. חברו Google Sheet ומפתחות Nuki בקובץ <code>.env.local</code> כשתרצו לעלות לאוויר.
-            </>
-          )}
+          {IS_STATIC_DEMO ? t('app.demoBannerStatic') : t('app.demoBannerLocal')}
         </div>
       )}
 
@@ -91,30 +85,30 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           <div className="topbar-inner">
             <Link href="/" className="brand">
               <span className="brand-mark">
-                <img src={assetUrl('/icons/icon-192.png')} alt="מועדון הדיירים" />
+                <img src={assetUrl('/icons/icon-192.png')} alt={t('app.title')} />
               </span>
               <span className="brand-text">
-                <span className="brand-title">{auth.buildingName}</span>
-                <span className="brand-sub">הזמנת מועדון הדיירים</span>
+                <span className="brand-title">{auth.buildingName || t('app.title')}</span>
+                <span className="brand-sub">{t('app.subtitle')}</span>
               </span>
             </Link>
 
-            <nav className="desktop-nav" aria-label="ניווט ראשי">
+            <nav className="desktop-nav" aria-label={t('nav.calendar')}>
               <Link href="/" className={`nav-link ${pathname === '/' ? 'active' : ''}`}>
-                <CalendarDays size={16} /> לוח שנה
+                <CalendarDays size={16} /> {t('nav.calendar')}
               </Link>
               <Link
                 href="/bookings"
                 className={`nav-link ${pathname?.startsWith('/bookings') ? 'active' : ''}`}
               >
-                <KeyRound size={16} /> ההזמנות שלי
+                <KeyRound size={16} /> {t('nav.bookings')}
               </Link>
               {isAdmin && (
                 <Link
                   href="/admin"
                   className={`nav-link ${pathname?.startsWith('/admin') ? 'active' : ''}`}
                 >
-                  <ShieldCheck size={16} /> ועד הבית
+                  <ShieldCheck size={16} /> {t('nav.admin')}
                 </Link>
               )}
             </nav>
@@ -123,7 +117,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               {auth.authenticated && auth.resident ? (
                 <div className="user-pill">
                   <span>
-                    <span className="user-apt">דירה {auth.resident.apartment}</span>{' '}
+                    <span className="user-apt">
+                      {t('nav.apartmentPrefix')} {auth.resident.apartment}
+                    </span>{' '}
                     <span style={{ color: 'var(--ink-muted)' }}>
                       · {auth.resident.full_name.split(' ')[0]}
                     </span>
@@ -132,15 +128,15 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                     type="button"
                     className="btn btn-ghost btn-sm"
                     onClick={handleLogout}
-                    title="התנתקות"
-                    aria-label="התנתקות"
+                    title={t('nav.logout')}
+                    aria-label={t('nav.logout')}
                   >
                     <LogOut size={15} />
                   </button>
                 </div>
               ) : (
                 <Link href="/login" className="btn btn-primary btn-sm">
-                  <LogIn size={15} /> התחברות
+                  <LogIn size={15} /> {t('nav.login')}
                 </Link>
               )}
             </div>
@@ -151,18 +147,18 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       <main className="main-container">{children}</main>
 
       {!isWizard && (
-        <nav className="bottom-nav" aria-label="ניווט מובייל">
+        <nav className="bottom-nav" aria-label={t('nav.calendar')}>
           <div className="bottom-nav-inner">
             <Link href="/" className={`bottom-nav-item ${pathname === '/' ? 'active' : ''}`}>
               <CalendarDays size={20} />
-              <span>לוח שנה</span>
+              <span>{t('nav.calendar')}</span>
             </Link>
             <Link
               href="/bookings"
               className={`bottom-nav-item ${pathname?.startsWith('/bookings') ? 'active' : ''}`}
             >
               <KeyRound size={20} />
-              <span>ההזמנות שלי</span>
+              <span>{t('nav.bookings')}</span>
             </Link>
             {isAdmin && (
               <Link
@@ -170,7 +166,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 className={`bottom-nav-item ${pathname?.startsWith('/admin') ? 'active' : ''}`}
               >
                 <ShieldCheck size={20} />
-                <span>ועד הבית</span>
+                <span>{t('nav.admin')}</span>
               </Link>
             )}
           </div>

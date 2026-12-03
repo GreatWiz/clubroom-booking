@@ -3,6 +3,7 @@
 import {
   buildStaticBookingIcs,
   getStaticPhotoDataUrl,
+  getStaticRulesPdfUrl,
   handleStaticDemoApi,
 } from '@/lib/client/static-demo';
 
@@ -27,6 +28,14 @@ export function resolvePhotoSrc(photoId: string, cacheBust?: number): string {
   }
   const qs = cacheBust ? `?v=${cacheBust}` : '';
   return `${BASE_PATH}/api/photos/${photoId}${qs}`;
+}
+
+export function resolveRulesPdfUrl(cacheBust?: number): string {
+  if (IS_STATIC_DEMO) {
+    return getStaticRulesPdfUrl(BASE_PATH);
+  }
+  const qs = cacheBust ? `?v=${cacheBust}` : '';
+  return `${BASE_PATH}/api/rules-pdf${qs}`;
 }
 
 export function triggerIcsDownload(bookingId: string, date: string): void {

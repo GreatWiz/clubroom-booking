@@ -42,18 +42,28 @@ function generateBookingId(date: string): string {
   return `BK-${compact}-${suffix}`;
 }
 
+import { mergeTexts } from '@/lib/i18n/texts';
+
 export async function createBookingForResident(
   resident: Resident,
   candidate: CreateBookingCandidate
 ): Promise<{ booking?: Booking; error?: string }> {
   return withBookingLock(async () => {
     const repo = getRepository();
-    const [settings, existingBookings] = await Promise.all([
+    const [settings, existingBookings, customTexts] = await Promise.all([
       repo.getSettings(),
       repo.listBookings(),
+      repo.getTexts(),
     ]);
 
-    const validation = validateBookingCandidate(candidate, resident, existingBookings, settings);
+    const validation = validateBookingCandidate(
+      candidate,
+      resident,
+      existingBookings,
+      settings,
+      new Date(),
+      mergeTexts(customTexts)
+    );
     if (!validation.valid || !validation.startIso || !validation.endIso) {
       return { error: validation.error || 'Booking validation failed.' };
     }

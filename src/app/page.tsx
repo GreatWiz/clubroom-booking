@@ -5,12 +5,11 @@ import Link from 'next/link';
 import {
   ChevronLeft,
   ChevronRight,
-  Clock,
-  Users,
   Camera,
   CheckCircle2,
   KeyRound,
-  Plus,
+  FileText,
+  ExternalLink,
   X,
 } from 'lucide-react';
 import type {
@@ -20,8 +19,8 @@ import type {
   PublicCalendarEvent,
 } from '@/lib/types';
 import { compressImageFile } from '@/lib/client/image-compress';
-import { apiFetch } from '@/lib/client/api';
-import { BOOKING_STATUS_HE } from '@/lib/i18n/he';
+import { apiFetch, resolveRulesPdfUrl } from '@/lib/client/api';
+import { useTexts } from '@/components/TextsContext';
 
 interface AuthMe {
   authenticated: boolean;
@@ -55,6 +54,7 @@ function buildTimeSlots(openHour: string, closeHour: string, stepMinutes: number
 }
 
 export default function HomePage() {
+  const { t } = useTexts();
   const todayStr = useMemo(() => formatYmd(new Date()), []);
   const [viewMonth, setViewMonth] = useState(() => {
     const now = new Date();
@@ -69,6 +69,7 @@ export default function HomePage() {
   const [loading, setLoading] = useState(true);
 
   const [modalOpen, setModalOpen] = useState(false);
+  const [showPdfInline, setShowPdfInline] = useState(true);
   const [startTime, setStartTime] = useState('18:00');
   const [endTime, setEndTime] = useState('21:00');
   const [eventTitle, setEventTitle] = useState('');
@@ -145,16 +146,12 @@ export default function HomePage() {
     [checkpoints]
   );
 
-  const beforeAfterCount = useMemo(
-    () => checkpoints.filter((c) => c.active && c.stage !== 'booking').length,
-    [checkpoints]
-  );
-
   function openOrderModal() {
     setFormError('');
     setCreatedBooking(null);
     setBookingStageFiles({});
     setAcceptedRules(false);
+    setShowPdfInline(true);
     setModalOpen(true);
   }
 
@@ -217,41 +214,23 @@ export default function HomePage() {
     day: 'numeric',
     month: 'numeric',
   });
+  const pdfUrl = resolveRulesPdfUrl();
 
   return (
-    <div className="stack-lg">
-      <div className="page-header">
-        <div>
-          <h1 className="page-title">הזמנת מועדון הדיירים</h1>
-          <p className="page-subtitle">
-            בחרו תאריך פנוי בלוח השנה. הזמנה מאושרת מנפיקה אוטומטית קוד כניסה זמני למנעול Nuki.
-          </p>
-        </div>
-
-        {auth.authenticated ? (
-          <button
-            id="open-booking-btn"
-            type="button"
-            className="btn btn-primary btn-lg"
-            onClick={openOrderModal}
-          >
-            <Plus size={18} /> הזמנה ל-{shortSelected}
-          </button>
-        ) : (
-          <Link href="/login" className="btn btn-primary btn-lg">
-            התחברות להזמנה
-          </Link>
-        )}
+    <div className="stack-md">
+      <div>
+        <h1 className="page-title">{t('home.title')}</h1>
+        <p className="page-subtitle">{t('home.subtitle')}</p>
       </div>
 
       {loading ? (
         <div className="card" style={{ textAlign: 'center', padding: 48, color: 'var(--ink-muted)' }}>
-          טוען זמינות...
+          {t('app.loading')}
         </div>
       ) : (
         <div className="grid-2">
-          {/* Calendar Card */}
-          <section className="card" aria-label="לוח זמינות חודשי">
+          {/* Calendar */}
+          <section className="card" aria-label={t('nav.calendar')}>
             <div className="cal-header">
               <button
                 type="button"
@@ -315,43 +294,36 @@ export default function HomePage() {
             <div
               className="row"
               style={{
-                marginTop: 16,
-                paddingTop: 12,
+                marginTop: 14,
+                paddingTop: 10,
                 borderTop: '1px solid var(--border)',
                 fontSize: 12.5,
                 color: 'var(--ink-muted)',
               }}
             >
               <span className="row" style={{ gap: 6 }}>
-                <span className="cal-dot mine" /> ההזמנה שלך
+                <span className="cal-dot mine" /> {t('home.legendMine')}
               </span>
               <span className="row" style={{ gap: 6 }}>
-                <span className="cal-dot" /> שמור ע&quot;י שכן/ה
+                <span className="cal-dot" /> {t('home.legendOther')}
               </span>
             </div>
           </section>
 
-          {/* Selected Day Schedule */}
-          <section className="card stack-md" aria-label="לוז יומי לתאריך הנבחר">
-            <div className="row-between">
-              <div>
-                <div style={{ fontSize: 12, fontWeight: 700, color: 'var(--ink-soft)' }}>
-                  לוח זמנים
-                </div>
-                <h2 style={{ margin: '2px 0 0', fontSize: 19 }}>{selectedLabel}</h2>
+          {/* Selected Day Panel — Single Clear CTA */}
+          <section className="card stack-md" aria-label={t('home.scheduleLabel')}>
+            <div>
+              <div style={{ fontSize: 12, fontWeight: 700, color: 'var(--ink-soft)' }}>
+                {t('home.scheduleLabel')}
               </div>
-              {settings && (
-                <span className="badge badge-neutral ltr">
-                  {settings.open_hour}–{settings.close_hour}
-                </span>
-              )}
+              <h2 style={{ margin: '2px 0 0', fontSize: 20 }}>{selectedLabel}</h2>
             </div>
 
             {selectedEvents.length === 0 ? (
-              <div className="card-subtle" style={{ textAlign: 'center', padding: '26px 16px' }}>
-                <div style={{ fontWeight: 600, marginBottom: 4 }}>פנוי לאורך כל היום</div>
+              <div className="card-subtle" style={{ textAlign: 'center', padding: '24px 16px' }}>
+                <div style={{ fontWeight: 600, marginBottom: 4 }}>{t('home.openAllDay')}</div>
                 <div style={{ fontSize: 13.5, color: 'var(--ink-muted)' }}>
-                  עדיין אין הזמנות בתאריך זה.
+                  {t('home.openAllDaySub')}
                 </div>
               </div>
             ) : (
@@ -374,62 +346,58 @@ export default function HomePage() {
                         {ev.label}
                       </div>
                     </div>
-                    <span className={`badge badge-${ev.status}`}>{BOOKING_STATUS_HE[ev.status]}</span>
+                    <span className={`badge badge-${ev.status}`}>
+                      {t(`status.booking.${ev.status}`)}
+                    </span>
                   </div>
                 ))}
-              </div>
-            )}
-
-            {settings && (
-              <div className="stack-sm" style={{ fontSize: 13, color: 'var(--ink-muted)', paddingTop: 6 }}>
-                <div className="row" style={{ gap: 8 }}>
-                  <Clock size={15} />
-                  <span>
-                    {settings.min_duration_minutes / 60}–{settings.max_duration_minutes / 60} שעות
-                    להזמנה · {settings.buffer_before_minutes} דק׳ מרווח התארגנות
-                  </span>
-                </div>
-                <div className="row" style={{ gap: 8 }}>
-                  <Users size={15} />
-                  <span>
-                    עד {settings.max_guests} אורחים · עד {settings.max_bookings_per_apt_month} הזמנות
-                    בחודש לדירה
-                  </span>
-                </div>
-                <div className="row" style={{ gap: 8 }}>
-                  <Camera size={15} />
-                  <span>
-                    כולל אשף צילומים מונחה ({beforeAfterCount} נקודות צילום) בכניסה וביציאה
-                  </span>
-                </div>
               </div>
             )}
 
             {selectedDate >= todayStr &&
               (auth.authenticated ? (
                 <button
+                  id="open-booking-btn"
                   type="button"
                   className="btn btn-primary btn-lg btn-full"
                   onClick={openOrderModal}
                 >
-                  הזמנת המועדון ל-{shortSelected}
+                  {t('home.reserveDateBtn', { date: shortSelected })}
                 </button>
               ) : (
                 <Link href="/login" className="btn btn-primary btn-lg btn-full">
-                  התחברות להזמנת תאריך זה
+                  {t('home.signInToBook')}
                 </Link>
               ))}
+
+            {settings && (
+              <div className="info-strip">
+                {t('home.rulesStrip', {
+                  open: settings.open_hour,
+                  close: settings.close_hour,
+                  guests: settings.max_guests,
+                  quota: settings.max_bookings_per_apt_month,
+                })}
+              </div>
+            )}
           </section>
         </div>
       )}
 
-      {/* Ordering Modal */}
+      {/* Ordering Modal with Rules PDF Viewer */}
       {modalOpen && settings && (
-        <div className="modal-backdrop" role="dialog" aria-modal="true" aria-label="הזמנת מועדון הדיירים">
+        <div
+          className="modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-label={t('order.modalTitle', { date: selectedLabel })}
+        >
           <div className="modal-card stack-md">
             <div className="row-between">
               <h2 style={{ margin: 0, fontSize: 20 }}>
-                {createdBooking ? 'ההזמנה נקלטה' : `הזמנת מועדון · ${selectedLabel}`}
+                {createdBooking
+                  ? t('order.successTitle')
+                  : t('order.modalTitle', { date: selectedLabel })}
               </h2>
               <button
                 type="button"
@@ -447,8 +415,8 @@ export default function HomePage() {
                   <CheckCircle2 size={18} />
                   <span>
                     {createdBooking.status === 'confirmed'
-                      ? 'ההזמנה אושרה! מייל אישור עם זימון ליומן וקוד כניסה נשלח אליך.'
-                      : 'בקשת ההזמנה נשלחה לאישור ועד הבית.'}
+                      ? t('order.confirmedMsg')
+                      : t('order.pendingMsg')}
                   </span>
                 </div>
 
@@ -457,24 +425,18 @@ export default function HomePage() {
                   createdBooking.nuki_access_code && (
                     <div className="access-pass">
                       <div>
-                        <div className="access-pass-label">קוד כניסה זמני לקודן Nuki</div>
-                        <div className="access-pass-code ltr">{createdBooking.nuki_access_code}</div>
+                        <div className="access-pass-label">{t('bookings.nukiPinLabel')}</div>
+                        <div className="access-pass-code ltr">
+                          {createdBooking.nuki_access_code}
+                        </div>
                         <div className="access-pass-meta">
-                          פעיל {settings.buffer_before_minutes} דק׳ לפני ההתחלה ועד{' '}
-                          {settings.buffer_after_minutes} דק׳ אחרי הסיום
+                          {t('bookings.nukiValidity', {
+                            before: settings.buffer_before_minutes,
+                            after: settings.buffer_after_minutes,
+                          })}
                         </div>
                       </div>
                       <KeyRound size={28} opacity={0.85} />
-                    </div>
-                  )}
-
-                {createdBooking.status === 'confirmed' &&
-                  createdBooking.nuki_auth_type === 'app_invite' && (
-                    <div className="alert alert-info">
-                      <strong>גישה באפליקציית Nuki:</strong>{' '}
-                      {createdBooking.nuki_status === 'scheduled'
-                        ? 'הזמנה זמנית לאפליקציית Nuki תישלח אליך אוטומטית 24 שעות לפני האירוע.'
-                        : 'הזמנה זמנית לאפליקציית Nuki הונפקה! בדקו את תיבת המייל.'}
                     </div>
                   )}
 
@@ -484,10 +446,10 @@ export default function HomePage() {
                     className="btn btn-primary"
                     style={{ flex: 1 }}
                   >
-                    <Camera size={16} /> צפייה באשף הכניסה
+                    <Camera size={16} /> {t('order.previewWizard')}
                   </Link>
                   <Link href="/bookings" className="btn btn-secondary" style={{ flex: 1 }}>
-                    להזמנות שלי
+                    {t('order.goToBookings')}
                   </Link>
                 </div>
               </div>
@@ -498,7 +460,7 @@ export default function HomePage() {
                 <div className="form-grid-2">
                   <div className="field">
                     <label htmlFor="start-time" className="label">
-                      שעת התחלה
+                      {t('order.startTime')}
                     </label>
                     <select
                       id="start-time"
@@ -507,9 +469,9 @@ export default function HomePage() {
                       value={startTime}
                       onChange={(e) => setStartTime(e.target.value)}
                     >
-                      {timeSlots.slice(0, -1).map((t) => (
-                        <option key={t} value={t}>
-                          {t}
+                      {timeSlots.slice(0, -1).map((tVal) => (
+                        <option key={tVal} value={tVal}>
+                          {tVal}
                         </option>
                       ))}
                     </select>
@@ -517,7 +479,7 @@ export default function HomePage() {
 
                   <div className="field">
                     <label htmlFor="end-time" className="label">
-                      שעת סיום
+                      {t('order.endTime')}
                     </label>
                     <select
                       id="end-time"
@@ -526,9 +488,9 @@ export default function HomePage() {
                       value={endTime}
                       onChange={(e) => setEndTime(e.target.value)}
                     >
-                      {timeSlots.slice(1).map((t) => (
-                        <option key={t} value={t}>
-                          {t}
+                      {timeSlots.slice(1).map((tVal) => (
+                        <option key={tVal} value={tVal}>
+                          {tVal}
                         </option>
                       ))}
                     </select>
@@ -538,13 +500,13 @@ export default function HomePage() {
                 <div className="form-grid-2">
                   <div className="field">
                     <label htmlFor="event-title" className="label">
-                      שם האירוע (פרטי — לא מוצג לשכנים)
+                      {t('order.eventTitle')}
                     </label>
                     <input
                       id="event-title"
                       type="text"
                       className="input"
-                      placeholder="יום הולדת משפחתי"
+                      placeholder={t('order.eventPlaceholder')}
                       value={eventTitle}
                       onChange={(e) => setEventTitle(e.target.value)}
                     />
@@ -552,7 +514,7 @@ export default function HomePage() {
 
                   <div className="field">
                     <label htmlFor="guests-count" className="label">
-                      מספר אורחים משוער (עד {settings.max_guests})
+                      {t('order.guestsCount', { max: settings.max_guests })}
                     </label>
                     <input
                       id="guests-count"
@@ -568,11 +530,13 @@ export default function HomePage() {
 
                 {bookingStageCheckpoints.length > 0 && (
                   <div className="card-subtle stack-sm">
-                    <div style={{ fontWeight: 700, fontSize: 13 }}>צירוף תמונות לטופס ההזמנה</div>
+                    <div style={{ fontWeight: 700, fontSize: 13 }}>
+                      {t('order.attachmentsTitle')}
+                    </div>
                     {bookingStageCheckpoints.map((cp) => (
                       <div key={cp.checkpoint_id} className="field">
                         <label className="label">
-                          {cp.label} {cp.required ? '*' : '(אופציונלי)'}
+                          {cp.label} {cp.required ? '*' : ''}
                         </label>
                         <input
                           type="file"
@@ -589,28 +553,73 @@ export default function HomePage() {
                   </div>
                 )}
 
+                {/* Rules PDF Display (or fallback to text rules) */}
                 <div className="card-subtle stack-sm">
-                  <div style={{ fontWeight: 700, fontSize: 13 }}>
-                    תקנון מועדון הדיירים ואשף צילומים
-                  </div>
-                  <div
-                    style={{
-                      fontSize: 13,
-                      color: 'var(--ink-muted)',
-                      whiteSpace: 'pre-line',
-                      lineHeight: 1.55,
-                    }}
+                  {settings.rules_pdf_enabled ? (
+                    <>
+                      <div className="row-between">
+                        <div className="row" style={{ gap: 7, fontWeight: 700, fontSize: 13.5 }}>
+                          <FileText size={16} color="var(--primary)" />
+                          <span>{settings.rules_pdf_filename || t('order.rulesPdfTitle')}</span>
+                        </div>
+                        <div className="row" style={{ gap: 6 }}>
+                          <button
+                            type="button"
+                            className="btn btn-ghost btn-sm"
+                            onClick={() => setShowPdfInline((v) => !v)}
+                          >
+                            {showPdfInline
+                              ? t('order.rulesPdfHidePreview')
+                              : t('order.rulesPdfShowPreview')}
+                          </button>
+                          <a
+                            href={pdfUrl}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="btn btn-secondary btn-sm"
+                          >
+                            <ExternalLink size={13} /> {t('order.rulesPdfOpenFull')}
+                          </a>
+                        </div>
+                      </div>
+
+                      {showPdfInline && (
+                        <iframe
+                          src={`${pdfUrl}#toolbar=0&view=FitH`}
+                          title={t('order.rulesPdfTitle')}
+                          className="pdf-frame"
+                        />
+                      )}
+                    </>
+                  ) : (
+                    <>
+                      <div style={{ fontWeight: 700, fontSize: 13 }}>
+                        {t('order.rulesTextTitle')}
+                      </div>
+                      <div
+                        style={{
+                          fontSize: 13,
+                          color: 'var(--ink-muted)',
+                          whiteSpace: 'pre-line',
+                          lineHeight: 1.55,
+                        }}
+                      >
+                        {settings.rules_markdown}
+                      </div>
+                    </>
+                  )}
+
+                  <label
+                    className="row"
+                    style={{ fontSize: 13.5, fontWeight: 600, cursor: 'pointer', marginTop: 4 }}
                   >
-                    {settings.rules_markdown}
-                  </div>
-                  <label className="row" style={{ fontSize: 13.5, fontWeight: 600, cursor: 'pointer', marginTop: 4 }}>
                     <input
                       id="accept-rules"
                       type="checkbox"
                       checked={acceptedRules}
                       onChange={(e) => setAcceptedRules(e.target.checked)}
                     />
-                    <span>אני מאשר/ת את התקנון ומתחייב/ת לבצע את אשף צילומי הכניסה והיציאה.</span>
+                    <span>{t('order.acceptRules')}</span>
                   </label>
                 </div>
 
@@ -621,10 +630,10 @@ export default function HomePage() {
                   disabled={submitting || !acceptedRules}
                 >
                   {submitting
-                    ? 'שומר הזמנה ומנפיק מפתח...'
+                    ? t('order.submitting')
                     : settings.require_admin_approval
-                      ? 'שליחת בקשת הזמנה לאישור'
-                      : 'אישור הזמנה'}
+                      ? t('order.submitRequest')
+                      : t('order.submitConfirm')}
                 </button>
               </form>
             )}

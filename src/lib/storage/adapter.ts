@@ -38,7 +38,13 @@ class LocalDemoPhotoStorage implements PhotoStorageAdapter {
     if (!fs.existsSync(targetPath)) return null;
     const ext = path.extname(safe).toLowerCase();
     const mimeType =
-      ext === '.png' ? 'image/png' : ext === '.webp' ? 'image/webp' : 'image/jpeg';
+      ext === '.pdf'
+        ? 'application/pdf'
+        : ext === '.png'
+          ? 'image/png'
+          : ext === '.webp'
+            ? 'image/webp'
+            : 'image/jpeg';
     return { buffer: fs.readFileSync(targetPath), mimeType };
   }
 }

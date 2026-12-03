@@ -4,9 +4,11 @@ import React, { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { Mail, ArrowLeft, KeyRound, CheckCircle2 } from 'lucide-react';
 import { apiFetch } from '@/lib/client/api';
+import { useTexts } from '@/components/TextsContext';
 
 export default function LoginPage() {
   const router = useRouter();
+  const { t } = useTexts();
   const [step, setStep] = useState<'identifier' | 'otp'>('identifier');
   const [identifier, setIdentifier] = useState('');
   const [challengeToken, setChallengeToken] = useState('');
@@ -43,7 +45,7 @@ export default function LoginPage() {
         return;
       }
       if (!data.challengeToken) {
-        setError(data.message || 'אם הפרטים רשומים במערכת, קוד אימות נשלח אליכם.');
+        setError(data.message || '');
         return;
       }
       setChallengeToken(data.challengeToken);
@@ -82,16 +84,16 @@ export default function LoginPage() {
   }
 
   return (
-    <div style={{ maxWidth: 440, margin: '26px auto 0' }}>
+    <div style={{ maxWidth: 420, margin: '26px auto 0' }}>
       <div className="card stack-md">
         <div>
           <h1 className="page-title" style={{ fontSize: 24 }}>
-            {step === 'identifier' ? 'כניסת דיירים' : 'הזנת קוד בן 6 ספרות'}
+            {step === 'identifier' ? t('login.title') : t('login.otpTitle')}
           </h1>
           <p className="page-subtitle">
             {step === 'identifier'
-              ? 'התחברו עם המייל או מספר הטלפון הרשום בוועד הבית — ללא צורך בסיסמה.'
-              : `שלחנו קוד אימות בן 6 ספרות אל ${maskedDest}.`}
+              ? t('login.subtitle')
+              : t('login.otpSubtitle', { dest: maskedDest })}
           </p>
         </div>
 
@@ -101,14 +103,14 @@ export default function LoginPage() {
           <form onSubmit={handleRequestOtp} className="stack-md">
             <div className="field">
               <label htmlFor="identifier-input" className="label">
-                אימייל או מספר טלפון
+                {t('login.identifierLabel')}
               </label>
               <input
                 id="identifier-input"
                 type="text"
                 dir="ltr"
                 className="input"
-                placeholder="name@email.com / +972501234567"
+                placeholder={t('login.identifierPlaceholder')}
                 value={identifier}
                 onChange={(e) => setIdentifier(e.target.value)}
                 required
@@ -118,14 +120,14 @@ export default function LoginPage() {
 
             <button type="submit" className="btn btn-primary btn-lg btn-full" disabled={busy}>
               <Mail size={17} />
-              {busy ? 'שולח קוד אימות...' : 'שלח קוד אימות'}
+              {busy ? t('login.sending') : t('login.sendCode')}
               <ArrowLeft size={16} />
             </button>
 
             {demoMode && (
-              <div className="card-subtle stack-sm" style={{ marginTop: 6 }}>
+              <div className="card-subtle stack-sm" style={{ marginTop: 4 }}>
                 <div style={{ fontSize: 12, fontWeight: 700, color: 'var(--ink-muted)' }}>
-                  חשבונות הדגמה מהירים
+                  {t('login.demoAccountsTitle')}
                 </div>
                 <div className="row">
                   <button
@@ -133,7 +135,7 @@ export default function LoginPage() {
                     className="btn btn-secondary btn-sm"
                     onClick={() => setIdentifier('dana@oakwood.house')}
                   >
-                    דיירת (דירה 4ב)
+                    דנה (דירה 4ב)
                   </button>
                   <button
                     type="button"
@@ -141,13 +143,6 @@ export default function LoginPage() {
                     onClick={() => setIdentifier('admin@oakwood.house')}
                   >
                     ועד הבית (דירה 1א)
-                  </button>
-                  <button
-                    type="button"
-                    className="btn btn-secondary btn-sm"
-                    onClick={() => setIdentifier('+972503333333')}
-                  >
-                    כניסה בטלפון (דירה 7ג)
                   </button>
                 </div>
               </div>
@@ -157,7 +152,7 @@ export default function LoginPage() {
           <form onSubmit={handleVerifyOtp} className="stack-md">
             {demoCode && (
               <div className="alert alert-info">
-                <strong>קוד הדגמה:</strong>{' '}
+                <strong>{t('login.demoCodeLabel')}</strong>{' '}
                 <span className="mono ltr" style={{ fontSize: 16, fontWeight: 700 }}>
                   {demoCode}
                 </span>{' '}
@@ -167,14 +162,14 @@ export default function LoginPage() {
                   style={{ marginRight: 8, textDecoration: 'underline' }}
                   onClick={() => setCode(demoCode)}
                 >
-                  מלא אוטומטית
+                  {t('login.autoFill')}
                 </button>
               </div>
             )}
 
             <div className="field">
               <label htmlFor="otp-input" className="label">
-                קוד אימות
+                {t('login.codeLabel')}
               </label>
               <input
                 id="otp-input"
@@ -198,7 +193,7 @@ export default function LoginPage() {
               disabled={busy || code.length !== 6}
             >
               <CheckCircle2 size={17} />
-              {busy ? 'מאמת...' : 'אימות וכניסה'}
+              {busy ? t('login.verifying') : t('login.verify')}
             </button>
 
             <button
@@ -210,14 +205,14 @@ export default function LoginPage() {
                 setError('');
               }}
             >
-              התחברות עם מייל או טלפון אחר
+              {t('login.changeIdentifier')}
             </button>
           </form>
         )}
 
-        <div className="row" style={{ fontSize: 12.5, color: 'var(--ink-soft)', marginTop: 4 }}>
+        <div className="row" style={{ fontSize: 12.5, color: 'var(--ink-soft)' }}>
           <KeyRound size={14} />
-          <span>ההתחברות נשמרת אוטומטית ל-30 יום במכשיר שלך.</span>
+          <span>{t('login.sessionHint')}</span>
         </div>
       </div>
     </div>

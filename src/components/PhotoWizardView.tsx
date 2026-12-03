@@ -15,6 +15,7 @@ import {
 import type { Booking, InspectionPhoto, PhotoCheckpoint } from '@/lib/types';
 import { compressImageFile } from '@/lib/client/image-compress';
 import { apiFetch, resolvePhotoSrc } from '@/lib/client/api';
+import { useTexts } from '@/components/TextsContext';
 
 export function PhotoWizardView({
   bookingId,
@@ -23,6 +24,7 @@ export function PhotoWizardView({
   bookingId: string;
   stage: 'before' | 'after';
 }) {
+  const { t } = useTexts();
   const [booking, setBooking] = useState<Booking | null>(null);
   const [checkpoints, setCheckpoints] = useState<PhotoCheckpoint[]>([]);
   const [photos, setPhotos] = useState<InspectionPhoto[]>([]);
@@ -155,7 +157,7 @@ export function PhotoWizardView({
   if (loading) {
     return (
       <div className="wizard-wrap card" style={{ textAlign: 'center', padding: 48 }}>
-        טוען את אשף הצילומים...
+        {t('app.loading')}
       </div>
     );
   }
@@ -166,10 +168,10 @@ export function PhotoWizardView({
         <div className="alert alert-error">{error}</div>
         <div className="row" style={{ justifyContent: 'center' }}>
           <Link href="/login" className="btn btn-primary">
-            התחברות
+            {t('nav.login')}
           </Link>
           <Link href="/bookings" className="btn btn-secondary">
-            חזרה להזמנות שלי
+            {t('wizard.backToBookings')}
           </Link>
         </div>
       </div>
@@ -179,11 +181,8 @@ export function PhotoWizardView({
   if (checkpoints.length === 0) {
     return (
       <div className="wizard-wrap card stack-md" style={{ textAlign: 'center' }}>
-        <h1 className="page-title" style={{ fontSize: 22 }}>
-          לא נדרשים צילומים בשלב זה
-        </h1>
         <Link href="/bookings" className="btn btn-primary">
-          חזרה להזמנות שלי
+          {t('wizard.backToBookings')}
         </Link>
       </div>
     );
@@ -197,17 +196,17 @@ export function PhotoWizardView({
     <div className="wizard-wrap stack-md">
       <div className="row-between">
         <Link href="/bookings" className="btn btn-ghost btn-sm">
-          <ChevronRight size={16} /> יציאה
+          <ChevronRight size={16} /> {t('wizard.exit')}
         </Link>
-        <div style={{ fontSize: 13, fontWeight: 700, color: 'var(--ink-muted)' }}>
-          {stage === 'before' ? 'אשף צילומי כניסה (לפני)' : 'אשף צילומי יציאה (אחרי)'}
+        <div style={{ fontSize: 13.5, fontWeight: 700, color: 'var(--ink-muted)' }}>
+          {stage === 'before' ? t('wizard.beforeTitle') : t('wizard.afterTitle')}
         </div>
         <span className="badge badge-neutral">
-          {completedCount}/{checkpoints.length} הושלמו
+          {t('wizard.doneCounter', { done: completedCount, total: checkpoints.length })}
         </span>
       </div>
 
-      <div className="progress-track" aria-label="התקדמות האשף">
+      <div className="progress-track" aria-label="התקדמות">
         <div className="progress-fill" style={{ width: `${Math.min(100, progressPct)}%` }} />
       </div>
 
@@ -218,12 +217,12 @@ export function PhotoWizardView({
           </div>
           <div>
             <h1 className="page-title" style={{ fontSize: 24 }}>
-              {stage === 'before' ? 'הכניסה תועדה בהצלחה!' : 'היציאה הושלמה בהצלחה!'}
+              {stage === 'before' ? t('wizard.completeBeforeTitle') : t('wizard.completeAfterTitle')}
             </h1>
             <p className="page-subtitle">
               {stage === 'before'
-                ? `כל ${completedCount} צילומי הכניסה נשמרו. שיהיה אירוע מהנה במועדון הדיירים!`
-                : `תודה שהשארתם את מועדון הדיירים נקי ומסודר! כל ${completedCount} צילומי היציאה נשמרו.`}
+                ? t('wizard.completeBeforeSub', { count: completedCount })
+                : t('wizard.completeAfterSub', { count: completedCount })}
             </p>
           </div>
 
@@ -232,7 +231,7 @@ export function PhotoWizardView({
             booking.nuki_access_code && (
               <div className="access-pass" style={{ textAlign: 'right' }}>
                 <div>
-                  <div className="access-pass-label">קוד הכניסה שלך לקודן Nuki</div>
+                  <div className="access-pass-label">{t('bookings.nukiPinLabel')}</div>
                   <div className="access-pass-code ltr">{booking.nuki_access_code}</div>
                 </div>
                 <KeyRound size={26} />
@@ -241,7 +240,7 @@ export function PhotoWizardView({
 
           <div className="stack-sm">
             <Link href="/bookings" className="btn btn-primary btn-lg btn-full">
-              חזרה להזמנות שלי
+              {t('wizard.backToBookings')}
             </Link>
             <button
               type="button"
@@ -251,7 +250,7 @@ export function PhotoWizardView({
                 goToStep(0);
               }}
             >
-              צפייה בצילומים שהועלו
+              {t('wizard.reviewPhotos')}
             </button>
           </div>
         </div>
@@ -266,8 +265,8 @@ export function PhotoWizardView({
                   color: stage === 'before' ? 'var(--primary)' : 'var(--accent)',
                 }}
               >
-                שלב {stepIdx + 1} מתוך {checkpoints.length}
-                {currentCheckpoint.required ? '' : ' · אופציונלי'}
+                {t('wizard.stepOf', { current: stepIdx + 1, total: checkpoints.length })}
+                {currentCheckpoint.required ? '' : t('wizard.optionalTag')}
               </div>
               <h1 className="page-title" style={{ fontSize: 23, marginTop: 4 }}>
                 {currentCheckpoint.label}
@@ -282,12 +281,12 @@ export function PhotoWizardView({
             {stage === 'after' && matchingBeforePhoto && (
               <div className="card-subtle stack-sm">
                 <div style={{ fontSize: 12, fontWeight: 700, color: 'var(--ink-muted)' }}>
-                  כך המקום נראה בכניסה (השוו למצב זה)
+                  {t('wizard.matchBeforeLabel')}
                 </div>
                 <div className="photo-frame" style={{ aspectRatio: '16 / 9' }}>
                   <img
                     src={resolvePhotoSrc(matchingBeforePhoto.photo_id)}
-                    alt={`צילום לפני של ${currentCheckpoint.label}`}
+                    alt={currentCheckpoint.label}
                   />
                 </div>
               </div>
@@ -296,12 +295,12 @@ export function PhotoWizardView({
             {stage === 'before' && currentCheckpoint.example_photo_url && (
               <div className="card-subtle stack-sm">
                 <div style={{ fontSize: 12, fontWeight: 700, color: 'var(--ink-muted)' }}>
-                  תמונת דוגמה לזווית הצילום
+                  {t('wizard.exampleLabel')}
                 </div>
                 <div className="photo-frame" style={{ aspectRatio: '16 / 9' }}>
                   <img
                     src={currentCheckpoint.example_photo_url}
-                    alt={`דוגמה עבור ${currentCheckpoint.label}`}
+                    alt={currentCheckpoint.label}
                   />
                 </div>
               </div>
@@ -328,12 +327,12 @@ export function PhotoWizardView({
                 <div className="photo-frame">
                   <img
                     src={resolvePhotoSrc(currentPhoto.photo_id, cacheBust)}
-                    alt={`צילום ${stage === 'before' ? 'כניסה' : 'יציאה'} עבור ${currentCheckpoint.label}`}
+                    alt={currentCheckpoint.label}
                   />
                 </div>
                 <div className="row-between">
                   <span className="badge badge-complete">
-                    <CheckCircle2 size={13} /> נשמר בהצלחה
+                    <CheckCircle2 size={13} /> {t('wizard.savedBadge')}
                   </span>
                   <button
                     type="button"
@@ -341,7 +340,7 @@ export function PhotoWizardView({
                     disabled={uploading}
                     onClick={() => cameraInputRef.current?.click()}
                   >
-                    <RotateCcw size={14} /> {uploading ? 'מעלה...' : 'צלם מחדש'}
+                    <RotateCcw size={14} /> {uploading ? t('wizard.uploading') : t('wizard.retake')}
                   </button>
                 </div>
               </div>
@@ -356,11 +355,11 @@ export function PhotoWizardView({
                   <Camera size={38} color="var(--primary)" />
                   <div style={{ fontWeight: 700, fontSize: 16, color: 'var(--primary)' }}>
                     {uploading
-                      ? 'דוחס ושומר תמונה...'
-                      : `לחצו לצילום: ${currentCheckpoint.label}`}
+                      ? t('wizard.uploading')
+                      : t('wizard.tapToPhoto', { spot: currentCheckpoint.label })}
                   </div>
                   <div style={{ fontSize: 13, color: 'var(--ink-muted)' }}>
-                    פותח את מצלמת הטלפון · נשמר אוטומטית מיד
+                    {t('wizard.cameraHint')}
                   </div>
                 </button>
                 <button
@@ -369,7 +368,7 @@ export function PhotoWizardView({
                   disabled={uploading}
                   onClick={() => galleryInputRef.current?.click()}
                 >
-                  <Upload size={14} /> או בחרו תמונה מהגלריה
+                  <Upload size={14} /> {t('wizard.fromGallery')}
                 </button>
               </div>
             )}
@@ -382,20 +381,15 @@ export function PhotoWizardView({
                   onClick={() => setShowNote(true)}
                 >
                   <AlertTriangle size={14} />{' '}
-                  {stage === 'before'
-                    ? 'יש לכלוך או נזק קיים מראש? הוסיפו הערה'
-                    : 'הוסיפו הערת מסירה (אופציונלי)'}
+                  {stage === 'before' ? t('wizard.addNoteBefore') : t('wizard.addNoteAfter')}
                 </button>
               ) : (
                 <div className="field">
-                  <label htmlFor="resident-note" className="label">
-                    {stage === 'before' ? 'הערה על מצב קיים (אופציונלי)' : 'הערת מסירה (אופציונלי)'}
-                  </label>
                   <textarea
                     id="resident-note"
                     rows={2}
                     className="textarea"
-                    placeholder="למשל: שריטה קטנה על השולחן שהייתה כבר בכניסה"
+                    placeholder={t('wizard.notePlaceholder')}
                     value={noteText}
                     onChange={(e) => setNoteText(e.target.value)}
                   />
@@ -410,7 +404,7 @@ export function PhotoWizardView({
                 disabled={stepIdx === 0 || uploading}
                 onClick={() => goToStep(Math.max(0, stepIdx - 1))}
               >
-                <ChevronRight size={16} /> הקודם
+                <ChevronRight size={16} /> {t('wizard.back')}
               </button>
 
               <button
@@ -421,9 +415,9 @@ export function PhotoWizardView({
               >
                 {stepIdx === checkpoints.length - 1
                   ? stage === 'before'
-                    ? 'סיום כניסה'
-                    : 'סיום יציאה'
-                  : 'נראה טוב, הבא'}
+                    ? t('wizard.finishBefore')
+                    : t('wizard.finishAfter')
+                  : t('wizard.next')}
                 <ChevronLeft size={17} />
               </button>
             </div>
