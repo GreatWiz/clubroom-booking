@@ -20,6 +20,14 @@ import type {
 } from '@/lib/types';
 import { compressImageFile } from '@/lib/client/image-compress';
 import { apiFetch, resolveRulesPdfUrl } from '@/lib/client/api';
+import {
+  addDaysToYmd,
+  bookingContinuesToNextDay,
+  formatBookingTimeRange,
+  formatHoursNumber,
+  is24HourSchedule,
+  timeToMinutes,
+} from '@/lib/bookings/rules';
 import { useTexts } from '@/components/TextsContext';
 
 interface AuthMe {
@@ -32,6 +40,18 @@ interface AuthMe {
   };
 }
 
+interface DayScheduleItem {
+  event: PublicCalendarEvent;
+  isContinuation: boolean;
+}
+
+interface EndSlotOption {
+  durationMinutes: number;
+  endDate: string;
+  endTime: string;
+  label: string;
+}
+
 function formatYmd(date: Date): string {
   const y = date.getFullYear();
   const m = String(date.getMonth() + 1).padStart(2, '0');
@@ -39,16 +59,23 @@ function formatYmd(date: Date): string {
   return `${y}-${m}-${d}`;
 }
 
-function buildTimeSlots(openHour: string, closeHour: string, stepMinutes: number): string[] {
-  const [oh, om] = openHour.split(':').map(Number);
-  const [ch, cm] = closeHour.split(':').map(Number);
-  const start = oh * 60 + om;
-  const end = ch * 60 + cm;
+function minutesToHhmm(totalMinutes: number): string {
+  const wrapped = ((totalMinutes % 1440) + 1440) % 1440;
+  const h = Math.floor(wrapped / 60);
+  const m = wrapped % 60;
+  return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
+}
+
+function buildStartSlots(settings: BuildingSettings): string[] {
+  const step = Math.max(15, settings.slot_minutes || 30);
+  const full24 = is24HourSchedule(settings);
+  const openMin = Math.max(0, timeToMinutes(settings.open_hour, false));
+  const closeMin = timeToMinutes(settings.close_hour, true);
+  const minDur = Math.max(step, settings.min_duration_minutes || 120);
+  const lastStart = full24 ? 1440 - step : Math.max(openMin, closeMin - minDur);
   const slots: string[] = [];
-  for (let m = start; m <= end; m += stepMinutes) {
-    const h = Math.floor(m / 60);
-    const min = m % 60;
-    slots.push(`${String(h).padStart(2, '0')}:${String(min).padStart(2, '0')}`);
+  for (let m = openMin; m <= lastStart; m += step) {
+    slots.push(minutesToHhmm(m));
   }
   return slots;
 }
@@ -71,7 +98,7 @@ export default function HomePage() {
   const [modalOpen, setModalOpen] = useState(false);
   const [showPdfInline, setShowPdfInline] = useState(true);
   const [startTime, setStartTime] = useState('18:00');
-  const [endTime, setEndTime] = useState('21:00');
+  const [durationMinutes, setDurationMinutes] = useState(180);
   const [eventTitle, setEventTitle] = useState('');
   const [guestsCount, setGuestsCount] = useState(12);
   const [acceptedRules, setAcceptedRules] = useState(false);
@@ -105,19 +132,26 @@ export default function HomePage() {
   }, [refreshData]);
 
   const eventsByDate = useMemo(() => {
-    const map = new Map<string, PublicCalendarEvent[]>();
+    const map = new Map<string, DayScheduleItem[]>();
+    const pushItem = (dateKey: string, item: DayScheduleItem) => {
+      const arr = map.get(dateKey) ?? [];
+      arr.push(item);
+      map.set(dateKey, arr);
+    };
     for (const ev of calendar) {
-      const arr = map.get(ev.date) ?? [];
-      arr.push(ev);
-      map.set(ev.date, arr);
+      pushItem(ev.date, { event: ev, isContinuation: false });
+      if (bookingContinuesToNextDay(ev)) {
+        pushItem(addDaysToYmd(ev.date, 1), { event: ev, isContinuation: true });
+      }
     }
     return map;
   }, [calendar]);
 
   const selectedEvents = useMemo(() => {
-    return (eventsByDate.get(selectedDate) ?? []).sort((a, b) =>
-      a.start_time.localeCompare(b.start_time)
-    );
+    return (eventsByDate.get(selectedDate) ?? []).sort((a, b) => {
+      if (a.isContinuation !== b.isContinuation) return a.isContinuation ? -1 : 1;
+      return a.event.start_time.localeCompare(b.event.start_time);
+    });
   }, [eventsByDate, selectedDate]);
 
   const calendarCells = useMemo(() => {
@@ -136,10 +170,60 @@ export default function HomePage() {
     return cells;
   }, [viewMonth]);
 
-  const timeSlots = useMemo(() => {
+  const startSlots = useMemo(() => {
     if (!settings) return [];
-    return buildTimeSlots(settings.open_hour, settings.close_hour, settings.slot_minutes || 30);
+    return buildStartSlots(settings);
   }, [settings]);
+
+  const effectiveStartTime = useMemo(() => {
+    if (startSlots.length === 0) return startTime;
+    return startSlots.includes(startTime) ? startTime : startSlots[0];
+  }, [startSlots, startTime]);
+
+  const endOptions = useMemo((): EndSlotOption[] => {
+    if (!settings) return [];
+    const step = Math.max(15, settings.slot_minutes || 30);
+    const startMin = timeToMinutes(effectiveStartTime, false);
+    if (startMin < 0) return [];
+    const full24 = is24HourSchedule(settings);
+    const closeMin = timeToMinutes(settings.close_hour, true);
+    const minDur = Math.max(step, settings.min_duration_minutes || 120);
+    const maxDur = Math.max(minDur, settings.max_duration_minutes || 1440);
+    const cappedMaxDur = full24 ? maxDur : Math.min(maxDur, Math.max(minDur, closeMin - startMin));
+    const nextDayWord = t('order.nextDayTag');
+
+    const opts: EndSlotOption[] = [];
+    for (let d = minDur; d <= cappedMaxDur; d += step) {
+      const totalEndMin = startMin + d;
+      const dayOffset = totalEndMin >= 1440 ? 1 : 0;
+      const endTime = minutesToHhmm(totalEndMin);
+      const endDate = addDaysToYmd(selectedDate, dayOffset);
+      const hoursText = t('order.durationHours', { hours: formatHoursNumber(d) });
+      let label: string;
+      if (totalEndMin === 1440) {
+        label = `24:00 (${hoursText})`;
+      } else if (dayOffset > 0) {
+        label = `${endTime} · ${nextDayWord} (${hoursText})`;
+      } else {
+        label = `${endTime} (${hoursText})`;
+      }
+      opts.push({ durationMinutes: d, endDate, endTime, label });
+    }
+    return opts;
+  }, [settings, effectiveStartTime, selectedDate, t]);
+
+  const selectedEndOption = useMemo(() => {
+    if (endOptions.length === 0) return null;
+    return (
+      endOptions.find((o) => o.durationMinutes === durationMinutes) ??
+      endOptions[endOptions.length - 1]
+    );
+  }, [endOptions, durationMinutes]);
+
+  const quickDurationOptions = useMemo(() => {
+    const candidates = [120, 240, 480, 1440];
+    return candidates.filter((d) => endOptions.some((o) => o.durationMinutes === d));
+  }, [endOptions]);
 
   const bookingStageCheckpoints = useMemo(
     () => checkpoints.filter((c) => c.active && c.stage === 'booking'),
@@ -152,11 +236,19 @@ export default function HomePage() {
     setBookingStageFiles({});
     setAcceptedRules(false);
     setShowPdfInline(true);
+    if (settings) {
+      const defaultDur = Math.min(
+        settings.max_duration_minutes,
+        Math.max(settings.min_duration_minutes, 180)
+      );
+      setDurationMinutes(defaultDur);
+    }
     setModalOpen(true);
   }
 
   async function handleOrderSubmit(e: React.FormEvent) {
     e.preventDefault();
+    if (!selectedEndOption) return;
     setFormError('');
     setSubmitting(true);
 
@@ -166,8 +258,9 @@ export default function HomePage() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           date: selectedDate,
-          start_time: startTime,
-          end_time: endTime,
+          end_date: selectedEndOption.endDate,
+          start_time: effectiveStartTime,
+          end_time: selectedEndOption.endTime,
           event_title: eventTitle || 'אירוע פרטי',
           guests_count: guestsCount,
           accepted_rules: acceptedRules,
@@ -279,10 +372,10 @@ export default function HomePage() {
                   >
                     <span>{cell.dayNum}</span>
                     <span className="cal-dots">
-                      {evs.slice(0, 3).map((ev) => (
+                      {evs.slice(0, 3).map((item) => (
                         <span
-                          key={ev.booking_id}
-                          className={`cal-dot ${ev.is_mine ? 'mine' : ''}`}
+                          key={`${item.event.booking_id}-${item.isContinuation ? 'c' : 's'}`}
+                          className={`cal-dot ${item.event.is_mine ? 'mine' : ''}`}
                         />
                       ))}
                     </span>
@@ -328,9 +421,9 @@ export default function HomePage() {
               </div>
             ) : (
               <div className="stack-sm">
-                {selectedEvents.map((ev) => (
+                {selectedEvents.map(({ event: ev, isContinuation }) => (
                   <div
-                    key={ev.booking_id}
+                    key={`${ev.booking_id}-${isContinuation ? 'cont' : 'main'}`}
                     className="card-subtle row-between"
                     style={
                       ev.is_mine
@@ -340,7 +433,9 @@ export default function HomePage() {
                   >
                     <div>
                       <div className="mono ltr" style={{ fontSize: 13.5, fontWeight: 600 }}>
-                        {ev.start_time} – {ev.end_time}
+                        {isContinuation
+                          ? t('home.continuedFromPrev', { end: ev.end_time })
+                          : formatBookingTimeRange(ev)}
                       </div>
                       <div style={{ fontSize: 14, color: 'var(--ink-muted)', marginTop: 2 }}>
                         {ev.label}
@@ -375,6 +470,8 @@ export default function HomePage() {
                 {t('home.rulesStrip', {
                   open: settings.open_hour,
                   close: settings.close_hour,
+                  minHours: formatHoursNumber(settings.min_duration_minutes),
+                  maxHours: formatHoursNumber(settings.max_duration_minutes),
                   guests: settings.max_guests,
                   quota: settings.max_bookings_per_apt_month,
                 })}
@@ -457,44 +554,64 @@ export default function HomePage() {
               <form onSubmit={handleOrderSubmit} className="stack-md">
                 {formError && <div className="alert alert-error">{formError}</div>}
 
-                <div className="form-grid-2">
-                  <div className="field">
-                    <label htmlFor="start-time" className="label">
-                      {t('order.startTime')}
-                    </label>
-                    <select
-                      id="start-time"
-                      dir="ltr"
-                      className="select"
-                      value={startTime}
-                      onChange={(e) => setStartTime(e.target.value)}
-                    >
-                      {timeSlots.slice(0, -1).map((tVal) => (
-                        <option key={tVal} value={tVal}>
-                          {tVal}
-                        </option>
-                      ))}
-                    </select>
+                <div className="stack-sm">
+                  <div className="form-grid-2">
+                    <div className="field">
+                      <label htmlFor="start-time" className="label">
+                        {t('order.startTime')}
+                      </label>
+                      <select
+                        id="start-time"
+                        dir="ltr"
+                        className="select"
+                        value={effectiveStartTime}
+                        onChange={(e) => setStartTime(e.target.value)}
+                      >
+                        {startSlots.map((tVal) => (
+                          <option key={tVal} value={tVal}>
+                            {tVal}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div className="field">
+                      <label htmlFor="end-time" className="label">
+                        {t('order.endTime')}
+                      </label>
+                      <select
+                        id="end-time"
+                        className="select"
+                        value={selectedEndOption?.durationMinutes ?? ''}
+                        onChange={(e) => setDurationMinutes(Number(e.target.value))}
+                      >
+                        {endOptions.map((opt) => (
+                          <option key={opt.durationMinutes} value={opt.durationMinutes}>
+                            {opt.label}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
                   </div>
 
-                  <div className="field">
-                    <label htmlFor="end-time" className="label">
-                      {t('order.endTime')}
-                    </label>
-                    <select
-                      id="end-time"
-                      dir="ltr"
-                      className="select"
-                      value={endTime}
-                      onChange={(e) => setEndTime(e.target.value)}
-                    >
-                      {timeSlots.slice(1).map((tVal) => (
-                        <option key={tVal} value={tVal}>
-                          {tVal}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
+                  {quickDurationOptions.length > 0 && (
+                    <div className="row" style={{ gap: 6 }}>
+                      {quickDurationOptions.map((dur) => {
+                        const active = selectedEndOption?.durationMinutes === dur;
+                        return (
+                          <button
+                            key={dur}
+                            type="button"
+                            className={`btn btn-sm ${active ? 'btn-primary' : 'btn-secondary'}`}
+                            style={{ padding: '5px 11px', fontSize: 12.5 }}
+                            onClick={() => setDurationMinutes(dur)}
+                          >
+                            {t('order.durationHours', { hours: formatHoursNumber(dur) })}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
                 </div>
 
                 <div className="form-grid-2">

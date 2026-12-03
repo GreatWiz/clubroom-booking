@@ -110,6 +110,7 @@ export interface AuditLogEntry {
 export interface PublicCalendarEvent {
   booking_id: string;
   date: string;
+  end_date?: string;
   start_time: string;
   end_time: string;
   start_iso: string;
@@ -123,11 +124,11 @@ export interface PublicCalendarEvent {
 export const DEFAULT_SETTINGS: BuildingSettings = {
   building_name: 'בית האלון',
   timezone: 'Asia/Jerusalem',
-  open_hour: '08:00',
-  close_hour: '23:00',
+  open_hour: '00:00',
+  close_hour: '24:00',
   slot_minutes: 30,
-  min_duration_minutes: 60,
-  max_duration_minutes: 360,
+  min_duration_minutes: 120,
+  max_duration_minutes: 1440,
   buffer_before_minutes: 15,
   buffer_after_minutes: 15,
   max_bookings_per_apt_month: 2,

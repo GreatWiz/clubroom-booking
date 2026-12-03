@@ -116,7 +116,7 @@ export async function createBookingForResident(
       resident_name: resident.full_name,
       date: candidate.date,
       start_time: candidate.start_time,
-      end_time: candidate.end_time,
+      end_time: validation.normalizedEndTime || candidate.end_time,
       start_iso: validation.startIso,
       end_iso: validation.endIso,
       event_title: candidate.event_title.trim().slice(0, 80),

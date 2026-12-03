@@ -3,10 +3,12 @@ import { z } from 'zod';
 import { getSessionFromRequest } from '@/lib/auth/session';
 import { getRepository } from '@/lib/sheets/repository';
 import { createBookingForResident } from '@/lib/bookings/service';
+import { getBookingEndDate } from '@/lib/bookings/rules';
 import type { PublicCalendarEvent } from '@/lib/types';
 
 const createSchema = z.object({
   date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  end_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
   start_time: z.string().regex(/^\d{2}:\d{2}$/),
   end_time: z.string().regex(/^\d{2}:\d{2}$/),
   event_title: z.string().max(80).default('Private Event'),
@@ -32,6 +34,7 @@ export async function GET() {
       return {
         booking_id: b.booking_id,
         date: b.date,
+        end_date: getBookingEndDate(b),
         start_time: b.start_time,
         end_time: b.end_time,
         start_iso: b.start_iso,

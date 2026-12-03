@@ -38,6 +38,7 @@ import {
   STAGE_HE,
 } from '@/lib/i18n/he';
 import { DEFAULT_TEXTS, TEXT_GROUP_LABELS } from '@/lib/i18n/texts';
+import { formatBookingTimeRange } from '@/lib/bookings/rules';
 import { useTexts } from '@/components/TextsContext';
 
 type AdminTab = 'overview' | 'inspections' | 'rules_photos' | 'texts' | 'settings';
@@ -443,7 +444,7 @@ export default function AdminDashboardPage() {
                       דירה {b.apartment} · {b.resident_name}
                     </strong>
                     <div className="mono ltr" style={{ fontSize: 13, color: 'var(--ink-muted)' }}>
-                      {b.date} · {b.start_time}–{b.end_time}
+                      {b.date} · {formatBookingTimeRange(b)}
                     </div>
                   </div>
                   <div className="row">
@@ -508,7 +509,7 @@ export default function AdminDashboardPage() {
                     </div>
                     <div style={{ fontSize: 12.5, color: 'var(--ink-muted)', marginTop: 4 }}>
                       <span className="mono ltr">
-                        {b.date} · {b.start_time}–{b.end_time}
+                        {b.date} · {formatBookingTimeRange(b)}
                       </span>{' '}
                       · Nuki: {t(`status.nuki.${b.nuki_status}`)}
                       {b.nuki_access_code ? (
@@ -941,6 +942,47 @@ export default function AdminDashboardPage() {
                   <option value="app_invite">הזמנה לאפליקציית Nuki (ללא קודן)</option>
                   <option value="disabled">ללא Nuki</option>
                 </select>
+              </div>
+            </div>
+
+            <div className="form-grid-2">
+              <div className="field">
+                <label className="label">משך הזמנה מינימלי (שעות)</label>
+                <input
+                  type="number"
+                  min={1}
+                  max={24}
+                  step={0.5}
+                  className="input"
+                  value={editSettings.min_duration_minutes / 60}
+                  onChange={(e) =>
+                    setEditSettings({
+                      ...editSettings,
+                      min_duration_minutes: Math.max(30, Math.round(Number(e.target.value) * 60)),
+                    })
+                  }
+                />
+              </div>
+
+              <div className="field">
+                <label className="label">משך הזמנה מקסימלי (שעות)</label>
+                <input
+                  type="number"
+                  min={1}
+                  max={24}
+                  step={0.5}
+                  className="input"
+                  value={editSettings.max_duration_minutes / 60}
+                  onChange={(e) =>
+                    setEditSettings({
+                      ...editSettings,
+                      max_duration_minutes: Math.min(
+                        1440,
+                        Math.max(60, Math.round(Number(e.target.value) * 60))
+                      ),
+                    })
+                  }
+                />
               </div>
             </div>
 

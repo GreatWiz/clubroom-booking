@@ -2,6 +2,7 @@ import { getConfig } from '@/lib/config';
 import { sendEmail } from '@/lib/notifications/email';
 import { buildBookingIcs } from '@/lib/notifications/ics';
 import { sendWhatsAppMessage } from '@/lib/notifications/whatsapp';
+import { formatBookingTimeRange } from '@/lib/bookings/rules';
 import type { Booking, BuildingSettings, Resident } from '@/lib/types';
 
 function wrapHtml(title: string, bodyHtml: string, buildingName: string): string {
@@ -75,13 +76,14 @@ export async function sendBookingConfirmedNotification(
     accessHtml = `<div style="background:#FEF3EC;border:1px solid #F2C9AE;border-radius:12px;padding:14px 16px;margin:16px 0;color:#8A3D15;">${accessText}</div>`;
   }
 
-  const subject = `הזמנת מועדון הדיירים אושרה: ${booking.date} (${booking.start_time}–${booking.end_time})`;
+  const timeRange = formatBookingTimeRange(booking);
+  const subject = `הזמנת מועדון הדיירים אושרה: ${booking.date} (${timeRange})`;
   const text = [
     `שלום ${resident.full_name},`,
     '',
     `ההזמנה שלך למועדון הדיירים אושרה!`,
     `תאריך: ${booking.date}`,
-    `שעות: ${booking.start_time} – ${booking.end_time}`,
+    `שעות: ${timeRange}`,
     `דירה: ${booking.apartment}`,
     accessText ? `\n${accessText}` : '',
     '',
@@ -97,7 +99,7 @@ export async function sendBookingConfirmedNotification(
   const html = wrapHtml(
     'ההזמנה שלך למועדון הדיירים אושרה',
     `<p>שלום ${resident.full_name},</p>
-     <p><strong dir="ltr">${booking.date}</strong> · <strong dir="ltr">${booking.start_time} – ${booking.end_time}</strong> (דירה ${booking.apartment})</p>
+     <p><strong dir="ltr">${booking.date}</strong> · <strong dir="ltr">${timeRange}</strong> (דירה ${booking.apartment})</p>
      ${accessHtml}
      <p style="margin-top:18px;">עם ההגעה למועדון, אנא מלאו את <strong>אשף צילומי הכניסה (לפני)</strong>:</p>
      <p><a href="${beforeWizardUrl}" style="display:inline-block;background:#1E4D3B;color:#FFFFFF;text-decoration:none;padding:11px 18px;border-radius:9px;font-weight:600;">פתיחת אשף צילומי כניסה</a></p>
@@ -121,7 +123,7 @@ export async function sendBookingConfirmedNotification(
 
   await sendWhatsAppMessage({
     toPhoneE164: resident.phone_e164,
-    text: `הזמנת מועדון הדיירים (${settings.building_name}) אושרה לתאריך ${booking.date} בין ${booking.start_time}-${booking.end_time}.${accessText ? ` ${accessText}` : ''} אשף כניסה: ${beforeWizardUrl}`,
+    text: `הזמנת מועדון הדיירים (${settings.building_name}) אושרה לתאריך ${booking.date} (${timeRange}).${accessText ? ` ${accessText}` : ''} אשף כניסה: ${beforeWizardUrl}`,
     eventType: 'booking_confirmed',
   });
 }
@@ -131,12 +133,13 @@ export async function sendBookingPendingNotification(
   booking: Booking,
   settings: BuildingSettings
 ): Promise<void> {
-  const subject = `בקשת הזמנה למועדון הדיירים התקבלה: ${booking.date} (${booking.start_time}–${booking.end_time})`;
-  const text = `שלום ${resident.full_name},\n\nבקשתך להזמנת מועדון הדיירים בתאריך ${booking.date} (${booking.start_time}–${booking.end_time}) התקבלה וממתינה לאישור ועד הבית.`;
+  const timeRange = formatBookingTimeRange(booking);
+  const subject = `בקשת הזמנה למועדון הדיירים התקבלה: ${booking.date} (${timeRange})`;
+  const text = `שלום ${resident.full_name},\n\nבקשתך להזמנת מועדון הדיירים בתאריך ${booking.date} (${timeRange}) התקבלה וממתינה לאישור ועד הבית.`;
   const html = wrapHtml(
     'בקשת ההזמנה התקבלה',
     `<p>שלום ${resident.full_name},</p>
-     <p>בקשתך לתאריך <strong dir="ltr">${booking.date}</strong> (<span dir="ltr">${booking.start_time} – ${booking.end_time}</span>) ממתינה לאישור ועד הבית. מיד עם האישור יישלחו אליך האישור וקוד הכניסה הזמני.</p>`,
+     <p>בקשתך לתאריך <strong dir="ltr">${booking.date}</strong> (<span dir="ltr">${timeRange}</span>) ממתינה לאישור ועד הבית. מיד עם האישור יישלחו אליך האישור וקוד הכניסה הזמני.</p>`,
     settings.building_name
   );
   await sendEmail({ to: resident.email, subject, text, html });
@@ -149,6 +152,7 @@ export async function sendPostBookingReminderNotification(
 ): Promise<void> {
   const appUrl = getConfig().NEXT_PUBLIC_APP_URL;
   const afterWizardUrl = `${appUrl}/bookings/${booking.booking_id}/wizard/after`;
+  const timeRange = formatBookingTimeRange(booking);
 
   const subject = `תזכורת מהירה לסיום: השלמת צילומי יציאה ממועדון הדיירים (${booking.date})`;
   const text = [
@@ -164,7 +168,7 @@ export async function sendPostBookingReminderNotification(
   const html = wrapHtml(
     'מקווים שנהניתם — תזכורת קצרה לפני היציאה',
     `<p>שלום ${resident.full_name},</p>
-     <p>השימוש במועדון הדיירים בתאריך <strong dir="ltr">${booking.date} (${booking.start_time} – ${booking.end_time})</strong> עומד להסתיים.</p>
+     <p>השימוש במועדון הדיירים בתאריך <strong dir="ltr">${booking.date} (${timeRange})</strong> עומד להסתיים.</p>
      <p>אנא הקדישו 60 שניות להשלמת <strong>אשף צילומי היציאה (אחרי)</strong> — בכל שלב תראו את הצילום שצילמתם בכניסה:</p>
      <p><a href="${afterWizardUrl}" style="display:inline-block;background:#C86D3B;color:#FFFFFF;text-decoration:none;padding:12px 20px;border-radius:9px;font-weight:600;">התחלת אשף צילומי יציאה</a></p>
      <p style="font-size:13px;color:#5D6660;">תזכורת: פינוי אשפה, ניקוי משטחים וכיבוי מזגנים ותאורה לפני הנעילה.</p>`,
@@ -185,19 +189,20 @@ export async function sendBookingCancelledNotification(
   settings: BuildingSettings,
   reason?: string
 ): Promise<void> {
-  const subject = `בוטלה הזמנת מועדון הדיירים: ${booking.date} (${booking.start_time}–${booking.end_time})`;
-  const text = `שלום ${resident.full_name},\n\nהזמנתך למועדון הדיירים בתאריך ${booking.date} (${booking.start_time}–${booking.end_time}) בוטלה והקוד הזמני לדלת בוטל.${reason ? `\nהערה: ${reason}` : ''}`;
+  const timeRange = formatBookingTimeRange(booking);
+  const subject = `בוטלה הזמנת מועדון הדיירים: ${booking.date} (${timeRange})`;
+  const text = `שלום ${resident.full_name},\n\nהזמנתך למועדון הדיירים בתאריך ${booking.date} (${timeRange}) בוטלה והקוד הזמני לדלת בוטל.${reason ? `\nהערה: ${reason}` : ''}`;
   const html = wrapHtml(
     'ההזמנה בוטלה',
     `<p>שלום ${resident.full_name},</p>
-     <p>הזמנתך לתאריך <strong dir="ltr">${booking.date} (${booking.start_time} – ${booking.end_time})</strong> בוטלה, וכל קוד כניסה זמני שהונפק בוטל מהמנעול.</p>
+     <p>הזמנתך לתאריך <strong dir="ltr">${booking.date} (${timeRange})</strong> בוטלה, וכל קוד כניסה זמני שהונפק בוטל מהמנעול.</p>
      ${reason ? `<p><strong>הערה:</strong> ${reason}</p>` : ''}`,
     settings.building_name
   );
   await sendEmail({ to: resident.email, subject, text, html });
   await sendWhatsAppMessage({
     toPhoneE164: resident.phone_e164,
-    text: `הזמנת מועדון הדיירים (${settings.building_name}) לתאריך ${booking.date} (${booking.start_time}-${booking.end_time}) בוטלה.`,
+    text: `הזמנת מועדון הדיירים (${settings.building_name}) לתאריך ${booking.date} (${timeRange}) בוטלה.`,
     eventType: 'booking_cancelled',
   });
 }

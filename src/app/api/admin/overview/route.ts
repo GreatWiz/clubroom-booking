@@ -12,7 +12,7 @@ const patchSettingsSchema = z.object({
     timezone: z.string().min(1).max(60).optional(),
     open_hour: z.string().regex(/^\d{2}:\d{2}$/).optional(),
     close_hour: z.string().regex(/^\d{2}:\d{2}$/).optional(),
-    min_duration_minutes: z.coerce.number().int().min(30).max(720).optional(),
+    min_duration_minutes: z.coerce.number().int().min(30).max(1440).optional(),
     max_duration_minutes: z.coerce.number().int().min(60).max(1440).optional(),
     buffer_before_minutes: z.coerce.number().int().min(0).max(120).optional(),
     buffer_after_minutes: z.coerce.number().int().min(0).max(120).optional(),

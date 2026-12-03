@@ -12,6 +12,7 @@ import type {
 } from '@/lib/types';
 import { DEFAULT_CHECKPOINTS, DEFAULT_SETTINGS } from '@/lib/types';
 import { DEFAULT_TEXTS, mergeTexts } from '@/lib/i18n/texts';
+import { getBookingEndDate, validateBookingCandidate } from '@/lib/bookings/rules';
 
 interface StaticDemoDb {
   settings: BuildingSettings;
@@ -27,7 +28,7 @@ interface StaticDemoDb {
   pendingOtp?: { residentId: string; code: string; token: string };
 }
 
-const STORAGE_KEY = 'clubroom_static_demo_he_v3';
+const STORAGE_KEY = 'clubroom_static_demo_he_v4';
 
 function buildSeedDb(): StaticDemoDb {
   const today = new Date();
@@ -318,6 +319,7 @@ export async function handleStaticDemoApi(path: string, init?: RequestInit): Pro
         return {
           booking_id: b.booking_id,
           date: b.date,
+          end_date: getBookingEndDate(b),
           start_time: b.start_time,
           end_time: b.end_time,
           start_iso: b.start_iso,
@@ -353,52 +355,33 @@ export async function handleStaticDemoApi(path: string, init?: RequestInit): Pro
     if (!current) return jsonResponse({ error: 'יש להתחבר לפני ביצוע הזמנה.' }, 401);
     const body = JSON.parse(String(init?.body || '{}')) as {
       date: string;
+      end_date?: string;
       start_time: string;
       end_time: string;
       event_title?: string;
       guests_count?: number;
       accepted_rules?: boolean;
     };
-    if (!body.accepted_rules) return jsonResponse({ error: 'יש לאשר את תקנון מועדון הדיירים.' }, 400);
-    if (body.end_time <= body.start_time) {
-      return jsonResponse({ error: 'שעת הסיום חייבת להיות אחרי שעת ההתחלה.' }, 400);
-    }
 
-    const startIso = `${body.date}T${body.start_time}:00.000Z`;
-    const endIso = `${body.date}T${body.end_time}:00.000Z`;
-    const sMs = new Date(startIso).getTime();
-    const eMs = new Date(endIso).getTime();
-    const bufBefore = db.settings.buffer_before_minutes * 60_000;
-    const bufAfter = db.settings.buffer_after_minutes * 60_000;
+    const validation = validateBookingCandidate(
+      {
+        date: body.date,
+        end_date: body.end_date,
+        start_time: body.start_time,
+        end_time: body.end_time,
+        event_title: body.event_title || 'אירוע פרטי',
+        guests_count: Number(body.guests_count || 10),
+        accepted_rules: Boolean(body.accepted_rules),
+      },
+      current,
+      db.bookings,
+      db.settings,
+      new Date(),
+      mergeTexts(db.texts ?? {})
+    );
 
-    for (const ex of db.bookings) {
-      if (ex.status !== 'confirmed' && ex.status !== 'pending') continue;
-      const exS = new Date(ex.start_iso).getTime();
-      const exE = new Date(ex.end_iso).getTime();
-      if (sMs - bufBefore < exE && eMs + bufAfter > exS) {
-        return jsonResponse(
-          { error: `השעות מתנגשות עם הזמנה קיימת (${ex.start_time}–${ex.end_time}).` },
-          409
-        );
-      }
-    }
-
-    if (current.role !== 'admin') {
-      const month = body.date.slice(0, 7);
-      const count = db.bookings.filter(
-        (b) =>
-          b.apartment === current.apartment &&
-          b.date.slice(0, 7) === month &&
-          (b.status === 'confirmed' || b.status === 'pending' || b.status === 'completed')
-      ).length;
-      if (count >= db.settings.max_bookings_per_apt_month) {
-        return jsonResponse(
-          {
-            error: `דירה ${current.apartment} הגיעה למכסה החודשית של ${db.settings.max_bookings_per_apt_month} הזמנות.`,
-          },
-          409
-        );
-      }
+    if (!validation.valid || !validation.startIso || !validation.endIso) {
+      return jsonResponse({ error: validation.error || 'לא ניתן להשלים את ההזמנה.' }, 409);
     }
 
     const nowIso = new Date().toISOString();
@@ -411,9 +394,9 @@ export async function handleStaticDemoApi(path: string, init?: RequestInit): Pro
       resident_name: current.full_name,
       date: body.date,
       start_time: body.start_time,
-      end_time: body.end_time,
-      start_iso: startIso,
-      end_iso: endIso,
+      end_time: validation.normalizedEndTime || body.end_time,
+      start_iso: validation.startIso,
+      end_iso: validation.endIso,
       event_title: (body.event_title || 'אירוע פרטי').slice(0, 80),
       guests_count: Number(body.guests_count || 10),
       status,

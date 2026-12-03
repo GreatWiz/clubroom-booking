@@ -8,10 +8,13 @@ import type {
   Resident,
 } from '@/lib/types';
 
+import { DEFAULT_TEXTS, formatText } from '@/lib/i18n/texts';
+
 export interface CreateBookingCandidate {
-  date: string; // YYYY-MM-DD
+  date: string; // YYYY-MM-DD (start date)
+  end_date?: string; // YYYY-MM-DD (optional; defaults to date, or date+1 if end_time === '24:00')
   start_time: string; // HH:mm
-  end_time: string; // HH:mm
+  end_time: string; // HH:mm (or '24:00')
   guests_count: number;
   event_title: string;
   accepted_rules: boolean;
@@ -22,15 +25,96 @@ export interface ValidationResult {
   error?: string;
   startIso?: string;
   endIso?: string;
+  normalizedEndTime?: string;
+  resolvedEndDate?: string;
 }
 
-export function timeToMinutes(hhmm: string): number {
+export function timeToMinutes(hhmm: string, allow24 = false): number {
   const match = /^(\d{2}):(\d{2})$/.exec(hhmm.trim());
   if (!match) return -1;
   const h = Number(match[1]);
   const m = Number(match[2]);
+  if (allow24 && h === 24 && m === 0) return 1440;
   if (h < 0 || h > 23 || m < 0 || m > 59) return -1;
   return h * 60 + m;
+}
+
+export function addDaysToYmd(dateStr: string, days: number): string {
+  const [y, m, d] = dateStr.split('-').map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d + days));
+  const yy = dt.getUTCFullYear();
+  const mm = String(dt.getUTCMonth() + 1).padStart(2, '0');
+  const dd = String(dt.getUTCDate()).padStart(2, '0');
+  return `${yy}-${mm}-${dd}`;
+}
+
+export function diffYmdDays(startYmd: string, endYmd: string): number {
+  const [sy, sm, sd] = startYmd.split('-').map(Number);
+  const [ey, em, ed] = endYmd.split('-').map(Number);
+  return Math.round((Date.UTC(ey, em - 1, ed) - Date.UTC(sy, sm - 1, sd)) / 86_400_000);
+}
+
+export function is24HourSchedule(
+  settings: Pick<BuildingSettings, 'open_hour' | 'close_hour'>
+): boolean {
+  const openMin = timeToMinutes(settings.open_hour, false);
+  const closeMin = timeToMinutes(settings.close_hour, true);
+  return openMin === 0 && (closeMin === 1440 || closeMin === 0);
+}
+
+export function formatHoursNumber(minutes: number): string {
+  const hrs = minutes / 60;
+  return Number.isInteger(hrs) ? String(hrs) : Number(hrs.toFixed(1)).toString();
+}
+
+export function bookingContinuesToNextDay(b: {
+  start_time: string;
+  end_time: string;
+  start_iso?: string;
+  end_iso?: string;
+}): boolean {
+  const startMin = timeToMinutes(b.start_time, false);
+  const endMin = timeToMinutes(b.end_time, true);
+  if (startMin < 0 || endMin <= 0 || endMin === 1440) return false;
+  if (endMin <= startMin) return true;
+  if (b.start_iso && b.end_iso) {
+    const durMin = Math.round(
+      (new Date(b.end_iso).getTime() - new Date(b.start_iso).getTime()) / 60_000
+    );
+    if (durMin >= 1440) return true;
+  }
+  return false;
+}
+
+export function getBookingEndDate(b: {
+  date: string;
+  start_time: string;
+  end_time: string;
+  start_iso?: string;
+  end_iso?: string;
+}): string {
+  if (bookingContinuesToNextDay(b) || b.end_time === '00:00' || b.end_time === '24:00') {
+    return addDaysToYmd(b.date, 1);
+  }
+  return b.date;
+}
+
+export function formatBookingTimeRange(
+  b: {
+    start_time: string;
+    end_time: string;
+    start_iso?: string;
+    end_iso?: string;
+  },
+  nextDayLabel = '+יום'
+): string {
+  if (bookingContinuesToNextDay(b)) {
+    return `${b.start_time}–${b.end_time} (${nextDayLabel})`;
+  }
+  if (b.end_time === '00:00' || b.end_time === '24:00') {
+    return `${b.start_time}–24:00`;
+  }
+  return `${b.start_time}–${b.end_time}`;
 }
 
 /**
@@ -97,8 +181,6 @@ export function computeNukiAccessWindow(
   };
 }
 
-import { DEFAULT_TEXTS, formatText } from '@/lib/i18n/texts';
-
 export function validateBookingCandidate(
   candidate: CreateBookingCandidate,
   resident: Resident,
@@ -114,33 +196,57 @@ export function validateBookingCandidate(
   if (!/^\d{4}-\d{2}-\d{2}$/.test(candidate.date)) {
     return { valid: false, error: formatText(texts, 'errors.invalidDate') };
   }
+  if (candidate.end_date && !/^\d{4}-\d{2}-\d{2}$/.test(candidate.end_date)) {
+    return { valid: false, error: formatText(texts, 'errors.invalidDate') };
+  }
 
-  const startMin = timeToMinutes(candidate.start_time);
-  const endMin = timeToMinutes(candidate.end_time);
-  if (startMin < 0 || endMin < 0) {
+  const startMin = timeToMinutes(candidate.start_time, false);
+  const rawEndMin = timeToMinutes(candidate.end_time, true);
+  if (startMin < 0 || rawEndMin < 0) {
     return { valid: false, error: formatText(texts, 'errors.invalidTime') };
   }
-  if (endMin <= startMin) {
+
+  let resolvedEndDate = candidate.end_date || candidate.date;
+  let normalizedEndTime = candidate.end_time;
+  let endMin = rawEndMin;
+
+  if (rawEndMin === 1440) {
+    resolvedEndDate = addDaysToYmd(candidate.date, 1);
+    normalizedEndTime = '00:00';
+    endMin = 0;
+  }
+
+  const dayDiff = diffYmdDays(candidate.date, resolvedEndDate);
+  const durationMin = dayDiff * 1440 + (endMin - startMin);
+
+  if (dayDiff < 0 || durationMin <= 0) {
     return { valid: false, error: formatText(texts, 'errors.endBeforeStart') };
   }
 
-  const openMin = timeToMinutes(settings.open_hour);
-  const closeMin = timeToMinutes(settings.close_hour);
-  if (startMin < openMin || endMin > closeMin) {
-    return {
-      valid: false,
-      error: formatText(texts, 'errors.outsideHours', {
-        open: settings.open_hour,
-        close: settings.close_hour,
-      }),
-    };
+  const openMin = timeToMinutes(settings.open_hour, false);
+  const closeMin = timeToMinutes(settings.close_hour, true);
+  const full24h = is24HourSchedule(settings);
+
+  if (!full24h) {
+    const endOffsetMin = dayDiff * 1440 + endMin;
+    if (startMin < openMin || endOffsetMin > closeMin) {
+      return {
+        valid: false,
+        error: formatText(texts, 'errors.outsideHours', {
+          open: settings.open_hour,
+          close: settings.close_hour,
+        }),
+      };
+    }
   }
 
-  const durationMin = endMin - startMin;
   if (durationMin < settings.min_duration_minutes) {
     return {
       valid: false,
-      error: formatText(texts, 'errors.minDuration', { min: settings.min_duration_minutes }),
+      error: formatText(texts, 'errors.minDuration', {
+        min: settings.min_duration_minutes,
+        hours: formatHoursNumber(settings.min_duration_minutes),
+      }),
     };
   }
   if (durationMin > settings.max_duration_minutes) {
@@ -148,7 +254,7 @@ export function validateBookingCandidate(
       valid: false,
       error: formatText(texts, 'errors.maxDuration', {
         max: settings.max_duration_minutes,
-        hours: Math.round(settings.max_duration_minutes / 60),
+        hours: formatHoursNumber(settings.max_duration_minutes),
       }),
     };
   }
@@ -161,7 +267,7 @@ export function validateBookingCandidate(
   }
 
   const startIso = localDateTimeToUtcIso(candidate.date, candidate.start_time, settings.timezone);
-  const endIso = localDateTimeToUtcIso(candidate.date, candidate.end_time, settings.timezone);
+  const endIso = localDateTimeToUtcIso(resolvedEndDate, normalizedEndTime, settings.timezone);
   const startMs = new Date(startIso).getTime();
   const endMs = new Date(endIso).getTime();
 
@@ -219,7 +325,7 @@ export function validateBookingCandidate(
     }
   }
 
-  return { valid: true, startIso, endIso };
+  return { valid: true, startIso, endIso, normalizedEndTime, resolvedEndDate };
 }
 
 export function getCheckpointsForStage(

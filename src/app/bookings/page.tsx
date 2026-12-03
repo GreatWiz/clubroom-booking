@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import type { Booking, BuildingSettings } from '@/lib/types';
 import { apiFetch, triggerIcsDownload } from '@/lib/client/api';
+import { formatBookingTimeRange } from '@/lib/bookings/rules';
 import { useTexts } from '@/components/TextsContext';
 
 export default function MyBookingsPage() {
@@ -132,7 +133,7 @@ export default function MyBookingsPage() {
                     <div className="row" style={{ marginTop: 5, fontSize: 14, color: 'var(--ink-muted)' }}>
                       <Clock size={14} />
                       <span className="mono ltr">
-                        {b.date} · {b.start_time}–{b.end_time}
+                        {b.date} · {formatBookingTimeRange(b)}
                       </span>
                     </div>
                   </div>
