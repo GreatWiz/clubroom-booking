@@ -34,12 +34,24 @@ An interactive browser-local preview (calendar, ordering modal, simulated Nuki K
 
 | Command | Purpose |
 | :--- | :--- |
-| `npm run dev` | Start local development server |
-| `npm test` | Run Vitest unit & integration suite |
+| `npm run dev` | Start local development server (`DEMO_MODE=true` by default) |
+| `npm test` | Run Vitest unit & service integration tests |
+| `npm run test:e2e` | Run Playwright full-stack browser E2E tests |
 | `npm run typecheck` | Run TypeScript compiler check |
-| `npm run build` | Build production Next.js server bundle (Vercel / Docker) |
+| `npm run lint` | Run ESLint checks |
+| `npm run build` | Build production Next.js server bundle (Vercel / Self-hosted) |
 | `npm run build:pages` | Build static GitHub Pages interactive preview bundle into `out/` |
-| `npm run sheet:init` | Bootstrap all 6 tabs, headers, settings & starter photo checkpoints on your Google Sheet |
+| `npm run sheet:init` | Bootstrap all 7 tabs, headers, default settings, checkpoints & texts on your Google Sheet |
 | `npm run nuki:list` | List Smart Locks on your Nuki Web account to find `NUKI_SMARTLOCK_ID` |
 
-See [`docs/SETUP_GUIDE.md`](./docs/SETUP_GUIDE.md) for complete Google Cloud, Nuki, Email, and \$0 Vercel deployment instructions.
+## Documentation
+
+Full architecture, feature specifications, data schema, API contracts, deployment guides, and testing docs live in [`docs/`](./docs/README.md):
+
+- [`docs/README.md`](./docs/README.md) — Documentation index & agent onboarding checklist
+- [`docs/ARCHITECTURE.md`](./docs/ARCHITECTURE.md) — System architecture, runtime modes & security
+- [`docs/FEATURES.md`](./docs/FEATURES.md) — Detailed feature specs (2h–24h overnight slots, Rules PDF, Photo Wizard, Nuki, Externalized Texts)
+- [`docs/DATA_MODEL.md`](./docs/DATA_MODEL.md) — Google Sheets 7-tab schema & private Drive storage
+- [`docs/API_REFERENCE.md`](./docs/API_REFERENCE.md) — HTTP API reference & static demo parity
+- [`docs/DEPLOYMENT.md`](./docs/DEPLOYMENT.md) — Complete deployment instructions (Local, GitHub Pages, Vercel \$0/mo, Self-Hosted)
+- [`docs/TESTING.md`](./docs/TESTING.md) — Unit, integration & Playwright E2E testing guide

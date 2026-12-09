@@ -20,6 +20,7 @@ function cleanupTmp() {
 
 fs.mkdirSync(tmpDir, { recursive: true });
 fs.rmSync(path.join(root, '.next/types'), { recursive: true, force: true });
+fs.rmSync(path.join(root, '.next/dev/types'), { recursive: true, force: true });
 
 try {
   for (const m of moves) {

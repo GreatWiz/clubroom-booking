@@ -10,6 +10,7 @@
     "lint": "eslint",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
+    "test:e2e": "playwright test",
     "sheet:init": "tsx scripts/init-google-sheet.ts",
     "nuki:list": "tsx scripts/list-nuki-locks.ts"
   },
@@ -24,6 +25,7 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
+    "@playwright/test": "^1.65.2",
     "@types/node": "^22.20.7",
     "@types/nodemailer": "^8.0.2",
     "@types/react": "^19",

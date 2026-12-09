@@ -1,0 +1,52 @@
+# Testing Guide (Unit, Integration & Playwright E2E)
+
+The project maintains two complementary test suites:
+
+| Suite | Tool | Directory | Command | What It Verifies |
+| :--- | :--- | :--- | :--- | :--- |
+| **Unit & Service Tests** | Vitest | `tests/*.test.ts` | `npm test` | Pure business logic, booking validation (2h–24h, overnight, buffers, quota, DST), Nuki PIN rules, HMAC OTP verification, externalized text merging, and full booking + Nuki + Photo Wizard + Cron service lifecycle (`InMemoryRepo`). |
+| **Full-Stack Browser E2E** | Playwright | `e2e/*.spec.ts` | `npm run test:e2e` | Real Chromium/Chrome browser driving the live Next.js app (`DEMO_MODE=true`) end-to-end: RTL layout, OTP login cookies, 2h–24h & overnight booking creation, Rules PDF inline + HTTP verification, conflict rejection, Before/After Photo Wizard uploads + image streaming, and Admin Console (Rules PDF upload/remove, live editable Texts, duration settings). |
+
+---
+
+## Running Unit & Service Tests (Vitest)
+
+```bash
+npm test
+```
+
+Current Vitest test files (`tests/`):
+- `tests/rules.test.ts` — 2h min, 24h max, rolling overnight bookings, cross-midnight overlap + 15m turnover buffer, monthly apartment quota + admin override, timezone UTC conversion, photo completion statuses, time range formatting.
+- `tests/booking-service.test.ts` — End-to-end service lifecycle: create booking → Nuki PIN issuance → Before wizard uploads → post-booking reminder cron → overdue alert cron → expired Nuki cleanup; plus scheduled `app_invite` flow and cancellation revocation.
+- `tests/nuki-pin.test.ts` — Nuki Keypad PIN constraints (6 digits, 1–9 only, never starts with `12`, deduplication, 20-char auth label cap).
+- `tests/otp.test.ts` — Stateless HMAC-SHA256 OTP generation, constant-time verification, wrong code rejection, expiration.
+- `tests/texts.test.ts` — Externalized text defaults, live override merging, placeholder interpolation.
+
+---
+
+## Running Browser E2E Tests (Playwright)
+
+```bash
+npm run test:e2e
+```
+
+### How E2E Execution Works ([`playwright.config.ts`](../playwright.config.ts))
+1. **Deterministic Seed:** [`e2e/global-setup.ts`](../e2e/global-setup.ts) clears `.demo-data/` before the suite starts so every run begins from a clean, reproducible demo state.
+2. **Dedicated Server:** Playwright starts a dedicated Next.js server on `http://127.0.0.1:3100` with `DEMO_MODE=true` (isolated from any local `npm run dev` on port `3000`).
+3. **Browser Auto-Detection:** `playwright.config.ts` automatically uses a system Chromium/Chrome binary (`/usr/bin/google-chrome` or `/usr/bin/chromium`) if available, or `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH`, or Playwright's bundled Chromium (`npx playwright install chromium`).
+4. **Sequential Execution:** `workers: 1` avoids cross-test interference on the shared `.demo-data/store.json` file.
+
+### E2E Test Specs (`e2e/`)
+- `e2e/resident-booking.spec.ts` — Unauthenticated home check (RTL + `2–24`), OTP login flow (`dana@oakwood.house`), Rules PDF iframe & `GET /api/rules-pdf` verification, checkbox gating, 2h–24h quick-pick duration chips (`24 שעות` overnight), Nuki PIN confirmation, next-day calendar continuation (`המשך מהיום הקודם`), overlap conflict rejection, `/bookings` card inspection, and booking cancellation.
+- `e2e/photo-wizard.spec.ts` — Full guided Before (`לפני`) photo upload across all required checkpoints (with resident note) → completion screen → After (`אחרי`) wizard verifying Before-photo reference image loads via `/api/photos/[photoId]` (zero Google Drive UI) → completing all After steps → verifying completion badges on `/bookings`.
+- `e2e/admin-console.spec.ts` — Committee admin login (`admin@oakwood.house`), Nuki lock health bar, uploading a custom Rules PDF & verifying `GET /api/rules-pdf` serves the uploaded bytes, removing & restoring the PDF, live editing a UI string (`home.title`) in the **טקסטים** tab & verifying it updates `/` immediately, resetting texts to default, and updating/verifying duration settings.
+
+---
+
+## Guidelines for Agents Adding Tests
+1. **Pure logic / edge cases** (validation, date/time math, formatters, serializers) → add unit tests in `tests/`.
+2. **User-facing flows, modals, forms, uploads, permissions** → add or extend Playwright tests in `e2e/`.
+3. **Before finishing any task**, run the full quality gate:
+   ```bash
+   npm test && npm run typecheck && npm run lint && npm run test:e2e && npm run build:pages
+   ```
