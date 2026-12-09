@@ -26,7 +26,7 @@ test.describe('Committee Console (Rules PDF Upload, Live Editable Texts & Durati
       buffer: makeTestPdfBuffer(marker),
     });
 
-    await expect(page.getByText('תקנון-חדש-בדיקה.pdf')).toBeVisible();
+    await expect(page.getByText('תקנון-חדש-בדיקה.pdf', { exact: true })).toBeVisible();
     const uploadedRes = await page.request.get('/api/rules-pdf');
     expect(uploadedRes.status()).toBe(200);
     expect(uploadedRes.headers()['content-type']).toContain('application/pdf');
@@ -43,7 +43,7 @@ test.describe('Committee Console (Rules PDF Upload, Live Editable Texts & Durati
       mimeType: 'application/pdf',
       buffer: makeTestPdfBuffer('RESTORED-RULES'),
     });
-    await expect(page.getByText('תקנון-מועדון-מעודכן.pdf')).toBeVisible();
+    await expect(page.getByText('תקנון-מועדון-מעודכן.pdf', { exact: true })).toBeVisible();
 
     // --- 2. Live Externalized Texts Editor ---
     await page.getByRole('button', { name: 'טקסטים' }).click();
