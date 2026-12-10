@@ -61,7 +61,7 @@ All backend routes live under `src/app/api/**`. Every client component calls the
 
 | Method & Path | Auth | Request | Response |
 | :--- | :--- | :--- | :--- |
-| `GET /api/admin/overview` | Admin | — | `{ demoMode, spreadsheetUrl, settings, residents, bookings, checkpoints, photos, auditLogs, lockHealth }` |
+| `GET /api/admin/overview` | Admin | — | `{ demoMode, spreadsheetUrl, settings, residents, bookings, checkpoints, photos, auditLogs, lockHealth, stats: { last30d, last90d, allTime } }` |
 | `PATCH /api/admin/overview` | Admin | `{ type: 'settings', settings }` or `{ type: 'resident', resident }` | `200 { ok: true, settings \| resident, revokedBookings? }`. `400` if an admin changes their own role/status. Deactivating a resident ends their sessions immediately and cancels their upcoming bookings + Nuki keys (`revokedBookings`). |
 | `POST /api/admin/retry-key/[id]` | Admin | — | `200 { ok: true, booking }` (retries failed Nuki key issuance and emails resident) |
 | `GET /api/cron/sync` | `Bearer <CRON_SECRET>` only | — | `200 { ok: true, summary: CronSyncSummary }` |

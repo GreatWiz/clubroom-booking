@@ -19,6 +19,36 @@ import {
 } from '@/lib/notifications/router';
 import type { Booking, InspectionPhoto, PhotoStage, Resident } from '@/lib/types';
 import { withDistributedLock } from '@/lib/security/rate-limit';
+import {
+  LATE_CANCELLATION_HOURS,
+  buildApartmentStatsSheetRows,
+  computeUsageStatsBundle,
+} from '@/lib/stats/usage-stats';
+
+/** Best-effort refresh of the persisted ApartmentStats summary tab. Never throws. */
+export async function syncApartmentStats(now = new Date()): Promise<void> {
+  try {
+    const repo = getRepository();
+    const [settings, residents, bookings, photos, auditLogs] = await Promise.all([
+      repo.getSettings(),
+      repo.listResidents(),
+      repo.listBookings(),
+      repo.listPhotos(),
+      repo.listAuditLogs(200),
+    ]);
+    const bundle = computeUsageStatsBundle({
+      bookings,
+      residents,
+      photos,
+      auditLogs,
+      settings,
+      now,
+    });
+    await repo.saveApartmentStats(buildApartmentStatsSheetRows(bundle));
+  } catch {
+    // Non-fatal: live stats are still computed on demand in /api/admin/overview.
+  }
+}
 
 // In-process queue (cheap, avoids lock polling within one instance) + a distributed lock in the
 // shared store so parallel requests on different serverless instances can't double-book (SEC-10).
@@ -149,8 +179,9 @@ export async function createBookingForResident(
       action: 'BOOKING_CREATED',
       booking_id: booking.booking_id,
       status: 'ok',
-      details: `${booking.date} ${booking.start_time}-${booking.end_time} (${booking.status}, nuki=${booking.nuki_status})`,
+      details: `${booking.date} ${booking.start_time}-${booking.end_time} (${booking.status}, nuki=${booking.nuki_status}, short_notice=${validation.isShortNotice ? 'yes' : 'no'})`,
     });
+    await syncApartmentStats();
 
     // Fire notifications
     if (booking.status === 'confirmed') {
@@ -228,6 +259,7 @@ export async function approveOrRejectBooking(
       status: 'ok',
       details: adminNotes || 'Rejected by committee',
     });
+    await syncApartmentStats();
     if (owner) {
       await sendBookingCancelledNotification(owner, updated, settings, adminNotes || 'Request declined');
     }
@@ -285,6 +317,7 @@ export async function approveOrRejectBooking(
     status: 'ok',
     details: `Approved (nuki=${updated.nuki_status})`,
   });
+  await syncApartmentStats();
 
   if (owner) {
     await sendBookingConfirmedNotification(owner, updated, settings);
@@ -326,19 +359,26 @@ export async function cancelBooking(
     }
   }
 
+  const cancelNow = new Date();
+  const hoursBefore = Math.round(
+    ((new Date(booking.start_iso).getTime() - cancelNow.getTime()) / 3_600_000) * 10
+  ) / 10;
+  const isLate = hoursBefore <= LATE_CANCELLATION_HOURS;
+
   const updated = await repo.updateBooking(bookingId, {
     status: 'cancelled',
     nuki_status: nukiStatus,
   });
 
   await repo.appendAudit({
-    timestamp: new Date().toISOString(),
+    timestamp: cancelNow.toISOString(),
     actor_id: actor.resident_id,
     action: 'BOOKING_CANCELLED',
     booking_id: bookingId,
     status: 'ok',
-    details: `Cancelled by ${actor.full_name}`,
+    details: `Cancelled by ${actor.full_name} (role=${actor.role}, hours_before=${hoursBefore}, late=${isLate ? 'yes' : 'no'})`,
   });
+  await syncApartmentStats(cancelNow);
 
   const owner = await repo.findResidentById(booking.resident_id);
   if (owner) {
@@ -672,5 +712,6 @@ export async function runScheduledSync(now = new Date()): Promise<CronSyncSummar
     }
   }
 
+  await syncApartmentStats(now);
   return summary;
 }

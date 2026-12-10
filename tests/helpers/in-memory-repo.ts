@@ -2,6 +2,7 @@ import type { DataRepository } from '@/lib/sheets/types';
 import {
   DEFAULT_CHECKPOINTS,
   DEFAULT_SETTINGS,
+  type ApartmentStatsSheetRow,
   type AuditLogEntry,
   type Booking,
   type BuildingSettings,
@@ -41,6 +42,7 @@ export class InMemoryRepo implements DataRepository {
   checkpoints: PhotoCheckpoint[] = [...DEFAULT_CHECKPOINTS];
   photos: InspectionPhoto[] = [];
   audit: AuditLogEntry[] = [];
+  apartmentStats: ApartmentStatsSheetRow[] = [];
 
   async getSettings() { return this.settings; }
   async updateSettings(p: Partial<BuildingSettings>) {
@@ -99,4 +101,7 @@ export class InMemoryRepo implements DataRepository {
   }
   async appendAudit(e: AuditLogEntry) { this.audit.push(e); }
   async listAuditLogs(limit = 50) { return this.audit.slice(-limit); }
+  async saveApartmentStats(rows: ApartmentStatsSheetRow[]) {
+    this.apartmentStats = rows;
+  }
 }

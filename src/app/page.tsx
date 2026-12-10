@@ -26,6 +26,8 @@ import {
   formatBookingTimeRange,
   formatHoursNumber,
   is24HourSchedule,
+  isWithinShortNoticeWindow,
+  localDateTimeToUtcIso,
   timeToMinutes,
 } from '@/lib/bookings/rules';
 import { useTexts } from '@/components/TextsContext';
@@ -92,6 +94,8 @@ export default function HomePage() {
   const [auth, setAuth] = useState<AuthMe>({ authenticated: false });
   const [settings, setSettings] = useState<BuildingSettings | null>(null);
   const [calendar, setCalendar] = useState<PublicCalendarEvent[]>([]);
+  const [myBookings, setMyBookings] = useState<Booking[]>([]);
+  const [loadedAtMs, setLoadedAtMs] = useState<number>(0);
   const [checkpoints, setCheckpoints] = useState<PhotoCheckpoint[]>([]);
   const [loading, setLoading] = useState(true);
 
@@ -118,6 +122,8 @@ export default function HomePage() {
       setAuth({ authenticated: Boolean(meData.authenticated), resident: meData.resident });
       setSettings(calData.settings);
       setCalendar(calData.calendar || []);
+      setMyBookings(calData.myBookings || []);
+      setLoadedAtMs(Date.now());
       setCheckpoints(calData.checkpoints || []);
     } finally {
       setLoading(false);
@@ -229,6 +235,21 @@ export default function HomePage() {
     () => checkpoints.filter((c) => c.active && c.stage === 'booking'),
     [checkpoints]
   );
+
+  const hasOngoingBooking = useMemo(() => {
+    if (!loadedAtMs) return false;
+    return myBookings.some(
+      (b) =>
+        (b.status === 'confirmed' || b.status === 'pending') &&
+        new Date(b.end_iso).getTime() > loadedAtMs
+    );
+  }, [myBookings, loadedAtMs]);
+
+  const isSelectedShortNotice = useMemo(() => {
+    if (!settings || !loadedAtMs || settings.short_notice_window_days <= 0) return false;
+    const startIso = localDateTimeToUtcIso(selectedDate, effectiveStartTime, settings.timezone);
+    return isWithinShortNoticeWindow(startIso, settings, new Date(loadedAtMs));
+  }, [settings, loadedAtMs, selectedDate, effectiveStartTime]);
 
   function openOrderModal() {
     setFormError('');
@@ -473,7 +494,8 @@ export default function HomePage() {
                   minHours: formatHoursNumber(settings.min_duration_minutes),
                   maxHours: formatHoursNumber(settings.max_duration_minutes),
                   guests: settings.max_guests,
-                  quota: settings.max_bookings_per_apt_month,
+                  activeLimit: settings.max_active_bookings_per_apt,
+                  shortDays: settings.short_notice_window_days,
                 })}
               </div>
             )}
@@ -553,6 +575,11 @@ export default function HomePage() {
             ) : (
               <form onSubmit={handleOrderSubmit} className="stack-md">
                 {formError && <div className="alert alert-error">{formError}</div>}
+                {hasOngoingBooking && isSelectedShortNotice && (
+                  <div className="alert alert-info">
+                    {t('order.shortNoticeBadge', { days: settings.short_notice_window_days })}
+                  </div>
+                )}
 
                 <div className="stack-sm">
                   <div className="form-grid-2">

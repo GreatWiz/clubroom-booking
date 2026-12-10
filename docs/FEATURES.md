@@ -32,10 +32,11 @@ This document details every feature in the Club Room Booking System, its UX flow
   - Optional `stage = booking` photo checkpoints render inside the modal if configured by admins.
 - **Multi-Day Calendar Visibility:**
   - Bookings that continue past midnight (`bookingContinuesToNextDay()`) render a calendar dot and schedule entry on **both** `date` (`18:00–18:00 (+יום)`) and `date + 1` (`המשך מהיום הקודם · עד 18:00`), so residents browsing the next day immediately see occupancy.
-- **Overlap & Quota Rules:**
+- **Overlap & Fair-Use Rules:**
   - Overlap check compares UTC instants with `buffer_before_minutes` and `buffer_after_minutes` (`15` min each), catching cross-midnight collisions automatically.
   - Wall-clock duration (`dayDiff * 1440 + endMin - startMin`) is used for min/max checks so DST transitions (23h/25h days) do not reject valid 24-hour slots.
-  - Monthly apartment quota (`max_bookings_per_apt_month`, default `2`) counts `confirmed`, `pending`, and `completed` bookings for the same apartment and `YYYY-MM`; admins (`role = admin`) bypass the quota.
+  - **1 ongoing order per apartment (`max_active_bookings_per_apt`, default `1`):** Counts `pending` or `confirmed` bookings for the same apartment whose `end_iso > now`. Completed, cancelled, rejected, or finished bookings do not block new orders. Admins (`role = admin`) bypass the limit.
+  - **2-day free-room exception (`short_notice_window_days`, default `2`):** If the room is free and the requested start time is within `short_notice_window_days` forward from `now`, any resident may book it even if their apartment already holds an ongoing order. Setting `short_notice_window_days = 0` disables the exception.
 
 ---
 
@@ -88,6 +89,7 @@ This document details every feature in the Club Room Booking System, its UX flow
   3. Marks confirmed bookings `completed` once `now > end_iso + buffer_after_minutes`.
   4. Flags `after_photos_status = overdue` and emails committee admins once `now >= end_iso + photo_overdue_minutes`.
   5. Cleans up expired Nuki authorizations >24h past `end_iso`.
+  6. Refreshes the persisted `ApartmentStats` summary tab.
 - **Pluggable WhatsApp:** `src/lib/notifications/whatsapp.ts` supports `disabled`, `meta_cloud`, or `webhook` (for a future self-hosted WhatsApp bridge).
 
 ---
@@ -102,9 +104,10 @@ This document details every feature in the Club Room Booking System, its UX flow
 ---
 
 ## 8. Committee Console (`/admin`)
-Organized into 5 tabs in [`src/app/admin/page.tsx`](../src/app/admin/page.tsx):
+Organized into 6 tabs in [`src/app/admin/page.tsx`](../src/app/admin/page.tsx):
 1. **הזמנות (`overview`):** Pending approval queue (Approve/Reject), failed Nuki retry queue, full booking list with jump-to-photos button.
-2. **צילומים (`inspections`):** Side-by-side Before vs. After photo comparison per checkpoint with `תקין` / `דווח בעיה` review verdicts.
-3. **תקנון PDF ונקודות צילום (`rules_photos`):** Upload/replace/preview/remove Rules PDF + add/edit/toggle/remove configurable photo checkpoints.
-4. **טקסטים (`texts`):** Searchable live editor for every key in `config/texts.he.json` with one-click reset to defaults.
-5. **הגדרות ודיירים (`settings`):** Building name, Nuki mode, min/max duration (hours), monthly quota, reminder timing, approval & privacy toggles, and resident allowlist directory.
+2. **סטטיסטיקה ובקרה (`stats`):** Usage & abuse monitoring dashboard ([`src/lib/stats/usage-stats.ts`](../src/lib/stats/usage-stats.ts)) with 30d / 90d / All-Time switcher, building KPI cards, per-apartment table (active now, bookings, short-notice bookings, cancellations, late cancellations < 24h, hours booked, overdue/flagged photos), automatic abuse flags (`frequent_cancellations`, `late_cancellations`, `short_notice_heavy`, `high_usage`, `photo_issues`), formula-safe CSV export, and recent Audit Log stream. Also persisted to the `ApartmentStats` Google Sheet tab after bookings, cancellations, and cron runs.
+3. **צילומים (`inspections`):** Side-by-side Before vs. After photo comparison per checkpoint with `תקין` / `דווח בעיה` review verdicts.
+4. **תקנון PDF ונקודות צילום (`rules_photos`):** Upload/replace/preview/remove Rules PDF + add/edit/toggle/remove configurable photo checkpoints.
+5. **טקסטים (`texts`):** Searchable live editor for every key in `config/texts.he.json` with one-click reset to defaults.
+6. **הגדרות ודיירים (`settings`):** Building name, Nuki mode, min/max duration (hours), max active bookings per apartment, short-notice free-room window (days), reminder timing, approval & privacy toggles, and resident allowlist directory.

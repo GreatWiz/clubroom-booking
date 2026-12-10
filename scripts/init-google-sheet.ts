@@ -64,6 +64,7 @@ async function main() {
     { title: SHEET_TABS.INSPECTION_PHOTOS, headers: HEADERS.INSPECTION_PHOTOS },
     { title: SHEET_TABS.TEXTS, headers: HEADERS.TEXTS },
     { title: SHEET_TABS.AUDIT_LOG, headers: HEADERS.AUDIT_LOG },
+    { title: SHEET_TABS.APARTMENT_STATS, headers: HEADERS.APARTMENT_STATS },
   ];
 
   // 1. Create missing tabs

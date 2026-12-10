@@ -16,8 +16,9 @@ npm test
 ```
 
 Current Vitest test files (`tests/`):
-- `tests/rules.test.ts` — 2h min, 24h max, rolling overnight bookings, cross-midnight overlap + 15m turnover buffer, monthly apartment quota + admin override, timezone UTC conversion, photo completion statuses, time range formatting.
-- `tests/booking-service.test.ts` — End-to-end service lifecycle: create booking → Nuki PIN issuance → Before wizard uploads → post-booking reminder cron → overdue alert cron → expired Nuki cleanup; plus scheduled `app_invite` flow and cancellation revocation.
+- `tests/rules.test.ts` — 2h min, 24h max, rolling overnight bookings, cross-midnight overlap + 15m turnover buffer, 1 ongoing order per apartment + 2-day short-notice free-room exception + admin override, timezone UTC conversion, photo completion statuses, time range formatting.
+- `tests/usage-stats.test.ts` — Per-apartment usage & abuse monitoring (30d/90d/allTime windows, cancellations, late cancellations < 24h, short-notice hoarding, photo issues, abuse flags, `ApartmentStats` sheet rows, formula-safe CSV export).
+- `tests/booking-service.test.ts` — End-to-end service lifecycle: create booking → Nuki PIN issuance → Before wizard uploads → post-booking reminder cron → overdue alert cron → expired Nuki cleanup; plus scheduled `app_invite` flow, cancellation revocation, and persisted `ApartmentStats` updates.
 - `tests/nuki-pin.test.ts` — Nuki Keypad PIN constraints (6 digits, 1–9 only, never starts with `12`, deduplication, 20-char auth label cap).
 - `tests/otp.test.ts` — Stateless HMAC-SHA256 OTP generation, signature-first decoding, constant-time verification, wrong code rejection, expiration.
 - `tests/login-flow.test.ts` — OTP abuse controls: per-identifier cooldown/hour/day (also for unknown identifiers), decoy tokens indistinguishable from real ones, per-IP limits, global daily cap, per-code attempt limit, resident lockout, single-use and superseded codes.
@@ -42,10 +43,10 @@ npm run test:e2e
 4. **Sequential Execution:** `workers: 1` avoids cross-test interference on the shared `.demo-data/store.json` file.
 
 ### E2E Test Specs (`e2e/`)
-- `e2e/resident-booking.spec.ts` — Unauthenticated home check (RTL + `2–24`), OTP login flow (`dana@oakwood.house`), Rules PDF iframe & `GET /api/rules-pdf` verification, checkbox gating, 2h–24h quick-pick duration chips (`24 שעות` overnight), Nuki PIN confirmation, next-day calendar continuation (`המשך מהיום הקודם`), overlap conflict rejection, `/bookings` card inspection, and booking cancellation.
+- `e2e/resident-booking.spec.ts` — Unauthenticated home check (RTL + `2–24` + active-order rule), OTP login flow (`noa@oakwood.house`), Rules PDF iframe & `GET /api/rules-pdf` verification, checkbox gating, 2h–24h quick-pick duration chips (`24 שעות` overnight), Nuki PIN confirmation, next-day calendar continuation (`המשך מהיום הקודם`), overlap conflict rejection, `/bookings` card inspection, booking cancellation; plus verifying `dana@oakwood.house` (with an ongoing booking) is blocked >2 days out yet allowed to book a free slot within 2 days forward.
 - `e2e/photo-wizard.spec.ts` — Full guided Before (`לפני`) photo upload across all required checkpoints (with resident note) → completion screen → After (`אחרי`) wizard verifying Before-photo reference image loads via `/api/photos/[photoId]` (zero Google Drive UI) → completing all After steps → verifying completion badges on `/bookings`.
 - `e2e/security.spec.ts` — Security headers, anonymous admin/cron access denied, OTP response leaks no destination, SVG and spoofed-JPEG uploads rejected, admin cookie can't call cron via GET, admin can't change own role, suspending a resident kills their existing session.
-- `e2e/admin-console.spec.ts` — Committee admin login (`admin@oakwood.house`), Nuki lock health bar, uploading a custom Rules PDF & verifying `GET /api/rules-pdf` serves the uploaded bytes, removing & restoring the PDF, live editing a UI string (`home.title`) in the **טקסטים** tab & verifying it updates `/` immediately, resetting texts to default, and updating/verifying duration settings.
+- `e2e/admin-console.spec.ts` — Committee admin login (`admin@oakwood.house`), Nuki lock health bar, uploading a custom Rules PDF & verifying `GET /api/rules-pdf` serves the uploaded bytes, removing & restoring the PDF, live editing a UI string (`home.title`) in the **טקסטים** tab & verifying it updates `/` immediately, resetting texts to default, inspecting the **סטטיסטיקה ובקרה** tab (KPI cards, per-apartment table, 30d/90d/All switcher, Audit Log), and updating/verifying duration & active-order / 2-day window settings.
 
 ---
 

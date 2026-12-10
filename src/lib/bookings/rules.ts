@@ -27,6 +27,7 @@ export interface ValidationResult {
   endIso?: string;
   normalizedEndTime?: string;
   resolvedEndDate?: string;
+  isShortNotice?: boolean;
 }
 
 export function timeToMinutes(hhmm: string, allow24 = false): number {
@@ -304,28 +305,64 @@ export function validateBookingCandidate(
     }
   }
 
-  if (resident.role !== 'admin') {
-    const targetMonth = candidate.date.slice(0, 7);
-    const monthlyCount = existingBookings.filter(
-      (b) =>
-        b.apartment.toLowerCase() === resident.apartment.toLowerCase() &&
-        b.date.slice(0, 7) === targetMonth &&
-        (b.status === 'confirmed' || b.status === 'pending' || b.status === 'completed')
-    ).length;
+  const isShortNotice = isWithinShortNoticeWindow(startIso, settings, now);
 
-    if (monthlyCount >= settings.max_bookings_per_apt_month) {
+  if (resident.role !== 'admin' && !isShortNotice) {
+    const activeCount = countOngoingApartmentBookings(resident.apartment, existingBookings, now);
+
+    if (activeCount >= settings.max_active_bookings_per_apt) {
+      const errorKey =
+        settings.short_notice_window_days > 0
+          ? 'errors.activeBookingLimit'
+          : 'errors.activeBookingLimitNoWindow';
       return {
         valid: false,
-        error: formatText(texts, 'errors.monthlyQuota', {
+        error: formatText(texts, errorKey, {
           apt: resident.apartment,
-          limit: settings.max_bookings_per_apt_month,
-          month: targetMonth,
+          limit: settings.max_active_bookings_per_apt,
+          days: settings.short_notice_window_days,
         }),
       };
     }
   }
 
-  return { valid: true, startIso, endIso, normalizedEndTime, resolvedEndDate };
+  return { valid: true, startIso, endIso, normalizedEndTime, resolvedEndDate, isShortNotice };
+}
+
+/**
+ * Counts ongoing (active or upcoming) bookings for an apartment: status is
+ * pending or confirmed AND the booking has not ended yet (`end_iso > now`).
+ */
+export function countOngoingApartmentBookings(
+  apartment: string,
+  existingBookings: Booking[],
+  now = new Date()
+): number {
+  const target = apartment.trim().toLowerCase();
+  const nowMs = now.getTime();
+  return existingBookings.filter(
+    (b) =>
+      b.apartment.trim().toLowerCase() === target &&
+      (b.status === 'confirmed' || b.status === 'pending') &&
+      new Date(b.end_iso).getTime() > nowMs
+  ).length;
+}
+
+/**
+ * Returns true if the requested start time falls within the short-notice
+ * window (`short_notice_window_days` forward from `now`), where any resident
+ * may book a free room even if their apartment already holds an ongoing order.
+ */
+export function isWithinShortNoticeWindow(
+  startIso: string,
+  settings: Pick<BuildingSettings, 'short_notice_window_days'>,
+  now = new Date()
+): boolean {
+  if (settings.short_notice_window_days <= 0) return false;
+  const startMs = new Date(startIso).getTime();
+  if (!Number.isFinite(startMs)) return false;
+  const windowMs = settings.short_notice_window_days * 24 * 60 * 60 * 1000;
+  return startMs <= now.getTime() + windowMs;
 }
 
 /**

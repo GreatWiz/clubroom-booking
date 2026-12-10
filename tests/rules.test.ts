@@ -261,26 +261,93 @@ describe('Booking validation & Photo Wizard rules', () => {
     expect(res.error).toContain('מתנגשות');
   });
 
-  it('enforces monthly apartment quota for residents while allowing admin override', () => {
-    const twoInDec = [
-      makeBooking({ booking_id: 'BK-A', apartment: '4B', date: '2026-12-03', start_iso: '2026-12-03T16:00:00.000Z', end_iso: '2026-12-03T18:00:00.000Z' }),
-      makeBooking({ booking_id: 'BK-B', apartment: '4B', date: '2026-12-07', start_iso: '2026-12-07T16:00:00.000Z', end_iso: '2026-12-07T18:00:00.000Z' }),
-    ];
-    const candidate = {
+  it('enforces 1 ongoing order per apartment while allowing free slots within 2 days forward and admin override', () => {
+    const ongoingFuture = makeBooking({
+      booking_id: 'BK-A',
+      apartment: '4B',
+      date: '2026-12-15',
+      start_iso: '2026-12-15T16:00:00.000Z',
+      end_iso: '2026-12-15T18:00:00.000Z',
+      status: 'confirmed',
+    });
+
+    // Advance booking (> 2 days from now = 2026-12-01T10:00Z) is blocked when apt already has 1 ongoing order
+    const farCandidate = {
       date: '2026-12-20',
       start_time: '18:00',
       end_time: '20:00',
       guests_count: 10,
-      event_title: 'Third Party',
+      event_title: 'Second Advance Booking',
       accepted_rules: true,
     };
+    const blocked = validateBookingCandidate(farCandidate, resident, [ongoingFuture], DEFAULT_SETTINGS, now);
+    expect(blocked.valid).toBe(false);
+    expect(blocked.error).toContain('הזמנה פעילה');
+    expect(blocked.error).toContain('2');
 
-    const residentResult = validateBookingCandidate(candidate, resident, twoInDec, DEFAULT_SETTINGS, now);
-    expect(residentResult.valid).toBe(false);
-    expect(residentResult.error).toContain('מכסה החודשית');
+    // Admin bypasses the ongoing-order limit
+    const adminAllowed = validateBookingCandidate(farCandidate, admin, [ongoingFuture], DEFAULT_SETTINGS, now);
+    expect(adminAllowed.valid).toBe(true);
 
-    const adminResult = validateBookingCandidate(candidate, admin, twoInDec, DEFAULT_SETTINGS, now);
-    expect(adminResult.valid).toBe(true);
+    // Within 2 days forward (2026-12-02 18:00 local = 16:00Z, ~30h from now), room is free -> allowed!
+    const shortNoticeCandidate = {
+      date: '2026-12-02',
+      start_time: '18:00',
+      end_time: '20:00',
+      guests_count: 8,
+      event_title: 'Short Notice Gathering',
+      accepted_rules: true,
+    };
+    const shortNoticeOk = validateBookingCandidate(
+      shortNoticeCandidate,
+      resident,
+      [ongoingFuture],
+      DEFAULT_SETTINGS,
+      now
+    );
+    expect(shortNoticeOk.valid).toBe(true);
+    expect(shortNoticeOk.isShortNotice).toBe(true);
+
+    // Still rejects overlapping bookings inside the 2-day window
+    const occupiedTomorrow = makeBooking({
+      booking_id: 'BK-OTHER',
+      apartment: '9D',
+      date: '2026-12-02',
+      start_time: '18:00',
+      end_time: '20:00',
+      start_iso: '2026-12-02T16:00:00.000Z',
+      end_iso: '2026-12-02T18:00:00.000Z',
+    });
+    const shortNoticeConflict = validateBookingCandidate(
+      shortNoticeCandidate,
+      resident,
+      [ongoingFuture, occupiedTomorrow],
+      DEFAULT_SETTINGS,
+      now
+    );
+    expect(shortNoticeConflict.valid).toBe(false);
+    expect(shortNoticeConflict.error).toContain('מתנגשות');
+
+    // Disabling short_notice_window_days (0) blocks even near-term second orders
+    const disabledWindow = validateBookingCandidate(
+      shortNoticeCandidate,
+      resident,
+      [ongoingFuture],
+      { ...DEFAULT_SETTINGS, short_notice_window_days: 0 },
+      now
+    );
+    expect(disabledWindow.valid).toBe(false);
+    expect(disabledWindow.error).toContain('הזמנה פעילה');
+
+    // Completed, cancelled, or already-ended bookings do NOT count as ongoing
+    const nonOngoing = [
+      makeBooking({ booking_id: 'BK-DONE', apartment: '4B', status: 'completed', end_iso: '2026-11-28T18:00:00.000Z' }),
+      makeBooking({ booking_id: 'BK-CANC', apartment: '4B', status: 'cancelled', end_iso: '2026-12-18T18:00:00.000Z' }),
+      makeBooking({ booking_id: 'BK-PAST', apartment: '4B', status: 'confirmed', start_iso: '2026-12-01T06:00:00.000Z', end_iso: '2026-12-01T08:00:00.000Z' }),
+    ];
+    const afterFinished = validateBookingCandidate(farCandidate, resident, nonOngoing, DEFAULT_SETTINGS, now);
+    expect(afterFinished.valid).toBe(true);
+    expect(afterFinished.isShortNotice).toBe(false);
   });
 
   it('converts local timezone wall clock times accurately to UTC ISO', () => {

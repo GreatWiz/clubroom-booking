@@ -56,7 +56,8 @@ export interface BuildingSettings {
   max_duration_minutes: number;
   buffer_before_minutes: number;
   buffer_after_minutes: number;
-  max_bookings_per_apt_month: number;
+  max_active_bookings_per_apt: number;
+  short_notice_window_days: number;
   max_advance_days: number;
   max_guests: number;
   require_admin_approval: boolean;
@@ -107,6 +108,79 @@ export interface AuditLogEntry {
   details: string;
 }
 
+export type AbuseSignalCode =
+  | 'frequent_cancellations'
+  | 'late_cancellations'
+  | 'short_notice_heavy'
+  | 'high_usage'
+  | 'photo_issues';
+
+export interface ApartmentUsageStat {
+  apartment: string;
+  residentNames: string[];
+  activeBookings: number;
+  totalBookings: number;
+  confirmedOrCompleted: number;
+  cancelled: number;
+  lateCancellations: number;
+  rejected: number;
+  shortNoticeBookings: number;
+  totalHours: number;
+  overduePhotos: number;
+  flaggedPhotos: number;
+  cancellationRatePct: number;
+  lastBookingAt: string | null;
+  abuseSignals: AbuseSignalCode[];
+}
+
+export interface BuildingUsageSummary {
+  windowDays: number | null;
+  totalBookings: number;
+  activeNow: number;
+  confirmedOrCompleted: number;
+  cancelled: number;
+  lateCancellations: number;
+  rejected: number;
+  shortNoticeBookings: number;
+  totalHoursBooked: number;
+  overduePhotos: number;
+  flaggedPhotos: number;
+  cancellationRatePct: number;
+  flaggedApartmentsCount: number;
+}
+
+export interface UsageStatsReport {
+  generatedAt: string;
+  summary: BuildingUsageSummary;
+  apartments: ApartmentUsageStat[];
+}
+
+export interface UsageStatsBundle {
+  last30d: UsageStatsReport;
+  last90d: UsageStatsReport;
+  allTime: UsageStatsReport;
+}
+
+export interface ApartmentStatsSheetRow {
+  apartment: string;
+  residents: string;
+  active_now: number;
+  bookings_30d: number;
+  cancellations_30d: number;
+  late_cancellations_30d: number;
+  short_notice_30d: number;
+  hours_30d: number;
+  total_bookings: number;
+  total_cancellations: number;
+  total_late_cancellations: number;
+  total_short_notice: number;
+  total_hours: number;
+  overdue_photos: number;
+  flagged_photos: number;
+  abuse_flags: string;
+  updated_at: string;
+}
+
 export interface PublicCalendarEvent {
   booking_id: string;
   date: string;
@@ -131,7 +205,8 @@ export const DEFAULT_SETTINGS: BuildingSettings = {
   max_duration_minutes: 1440,
   buffer_before_minutes: 15,
   buffer_after_minutes: 15,
-  max_bookings_per_apt_month: 2,
+  max_active_bookings_per_apt: 1,
+  short_notice_window_days: 2,
   max_advance_days: 60,
   max_guests: 30,
   require_admin_approval: false,

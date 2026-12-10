@@ -13,6 +13,7 @@ import type {
 import { DEFAULT_CHECKPOINTS, DEFAULT_SETTINGS } from '@/lib/types';
 import { DEFAULT_TEXTS, mergeTexts } from '@/lib/i18n/texts';
 import { getBookingEndDate, validateBookingCandidate } from '@/lib/bookings/rules';
+import { computeUsageStatsBundle } from '@/lib/stats/usage-stats';
 
 interface StaticDemoDb {
   settings: BuildingSettings;
@@ -28,13 +29,17 @@ interface StaticDemoDb {
   pendingOtp?: { residentId: string; code: string; token: string };
 }
 
-const STORAGE_KEY = 'clubroom_static_demo_he_v4';
+const STORAGE_KEY = 'clubroom_static_demo_he_v5';
 
 function buildSeedDb(): StaticDemoDb {
   const today = new Date();
   const fmt = (d: Date) => d.toISOString().slice(0, 10);
   const tomorrow = fmt(new Date(today.getTime() + 24 * 60 * 60 * 1000));
   const nextWeek = fmt(new Date(today.getTime() + 4 * 24 * 60 * 60 * 1000));
+  const tenDaysAgo = new Date(today.getTime() - 10 * 24 * 60 * 60 * 1000);
+  const fiveDaysAgo = new Date(today.getTime() - 5 * 24 * 60 * 60 * 1000);
+  const tenDaysAgoDate = fmt(tenDaysAgo);
+  const fiveDaysAgoDate = fmt(fiveDaysAgo);
   const nowIso = today.toISOString();
 
   return {
@@ -73,6 +78,17 @@ function buildSeedDb(): StaticDemoDb {
         preferred_channel: 'email',
         notes: 'שוכר',
       },
+      {
+        resident_id: 'RES-003',
+        full_name: 'נועה ברק',
+        apartment: '9ד',
+        email: 'noa@oakwood.house',
+        phone_e164: '+972504444444',
+        role: 'resident',
+        status: 'active',
+        preferred_channel: 'email',
+        notes: 'בעלת דירה',
+      },
     ],
     bookings: [
       {
@@ -96,8 +112,8 @@ function buildSeedDb(): StaticDemoDb {
         after_photos_status: 'not_started',
         post_booking_reminder_sent: false,
         overdue_alert_sent: false,
-        created_at: nowIso,
-        updated_at: nowIso,
+        created_at: fiveDaysAgo.toISOString(),
+        updated_at: fiveDaysAgo.toISOString(),
         admin_notes: '',
       },
       {
@@ -123,6 +139,56 @@ function buildSeedDb(): StaticDemoDb {
         overdue_alert_sent: false,
         created_at: nowIso,
         updated_at: nowIso,
+        admin_notes: '',
+      },
+      {
+        booking_id: `BK-${tenDaysAgoDate.replace(/-/g, '')}-HIST1`,
+        resident_id: 'RES-001',
+        apartment: '4ב',
+        resident_name: 'דנה כהן',
+        date: tenDaysAgoDate,
+        start_time: '17:00',
+        end_time: '20:00',
+        start_iso: `${tenDaysAgoDate}T15:00:00.000Z`,
+        end_iso: `${tenDaysAgoDate}T18:00:00.000Z`,
+        event_title: 'ערב סרט משפחתי',
+        guests_count: 12,
+        status: 'completed',
+        nuki_auth_id: '',
+        nuki_auth_type: 'keypad_pin',
+        nuki_access_code: '',
+        nuki_status: 'cleaned_up',
+        before_photos_status: 'complete',
+        after_photos_status: 'complete',
+        post_booking_reminder_sent: true,
+        overdue_alert_sent: false,
+        created_at: new Date(tenDaysAgo.getTime() - 3 * 24 * 60 * 60 * 1000).toISOString(),
+        updated_at: tenDaysAgo.toISOString(),
+        admin_notes: '',
+      },
+      {
+        booking_id: `BK-${fiveDaysAgoDate.replace(/-/g, '')}-HIST2`,
+        resident_id: 'RES-002',
+        apartment: '7ג',
+        resident_name: 'עומר שפירא',
+        date: fiveDaysAgoDate,
+        start_time: '19:00',
+        end_time: '22:00',
+        start_iso: `${fiveDaysAgoDate}T17:00:00.000Z`,
+        end_iso: `${fiveDaysAgoDate}T20:00:00.000Z`,
+        event_title: 'אירוע משפחתי',
+        guests_count: 18,
+        status: 'cancelled',
+        nuki_auth_id: '',
+        nuki_auth_type: 'keypad_pin',
+        nuki_access_code: '',
+        nuki_status: 'revoked',
+        before_photos_status: 'not_started',
+        after_photos_status: 'not_started',
+        post_booking_reminder_sent: false,
+        overdue_alert_sent: false,
+        created_at: tenDaysAgo.toISOString(),
+        updated_at: new Date(new Date(`${fiveDaysAgoDate}T17:00:00.000Z`).getTime() - 6 * 60 * 60 * 1000).toISOString(),
         admin_notes: '',
       },
     ],
@@ -563,6 +629,13 @@ export async function handleStaticDemoApi(path: string, init?: RequestInit): Pro
       );
     }
     if (method === 'GET') {
+      const stats = computeUsageStatsBundle({
+        bookings: db.bookings,
+        residents: db.residents,
+        photos: db.photos,
+        auditLogs: db.auditLogs,
+        settings: db.settings,
+      });
       return jsonResponse({
         demoMode: true,
         spreadsheetUrl: null,
@@ -571,7 +644,7 @@ export async function handleStaticDemoApi(path: string, init?: RequestInit): Pro
         bookings: [...db.bookings].sort((a, b) => b.start_iso.localeCompare(a.start_iso)),
         checkpoints: db.checkpoints,
         photos: db.photos,
-        auditLogs: db.auditLogs,
+        auditLogs: [...db.auditLogs].reverse(),
         lockHealth: {
           configured: false,
           mockMode: true,
@@ -584,6 +657,7 @@ export async function handleStaticDemoApi(path: string, init?: RequestInit): Pro
           activeAuthCount: db.bookings.filter((b) => b.nuki_status === 'issued').length,
           stateName: 'נעול',
         },
+        stats,
       });
     }
     if (method === 'PATCH') {

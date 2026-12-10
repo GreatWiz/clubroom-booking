@@ -19,6 +19,9 @@ import {
   FileText,
   Upload,
   RotateCcw,
+  BarChart3,
+  Download,
+  AlertTriangle,
 } from 'lucide-react';
 import type {
   AuditLogEntry,
@@ -27,6 +30,7 @@ import type {
   InspectionPhoto,
   PhotoCheckpoint,
   Resident,
+  UsageStatsBundle,
 } from '@/lib/types';
 import type { NukiLockHealth } from '@/lib/nuki/client';
 import { apiFetch, resolvePhotoSrc, resolveRulesPdfUrl } from '@/lib/client/api';
@@ -39,9 +43,11 @@ import {
 } from '@/lib/i18n/he';
 import { DEFAULT_TEXTS, TEXT_GROUP_LABELS } from '@/lib/i18n/texts';
 import { formatBookingTimeRange } from '@/lib/bookings/rules';
+import { ABUSE_SIGNAL_LABELS_HE, formatStatsAsCsv } from '@/lib/stats/usage-stats';
 import { useTexts } from '@/components/TextsContext';
 
-type AdminTab = 'overview' | 'inspections' | 'rules_photos' | 'texts' | 'settings';
+type AdminTab = 'overview' | 'stats' | 'inspections' | 'rules_photos' | 'texts' | 'settings';
+type StatsWindow = 'last30d' | 'last90d' | 'allTime';
 
 interface AdminOverviewData {
   demoMode: boolean;
@@ -53,11 +59,13 @@ interface AdminOverviewData {
   photos: InspectionPhoto[];
   auditLogs: AuditLogEntry[];
   lockHealth: NukiLockHealth;
+  stats?: UsageStatsBundle;
 }
 
 export default function AdminDashboardPage() {
   const { t, texts: liveTexts, refreshTexts } = useTexts();
   const [tab, setTab] = useState<AdminTab>('overview');
+  const [statsWindow, setStatsWindow] = useState<StatsWindow>('last30d');
   const [data, setData] = useState<AdminOverviewData | null>(null);
   const [error, setError] = useState('');
   const [toast, setToast] = useState('');
@@ -361,6 +369,20 @@ export default function AdminDashboardPage() {
   const selectedBooking = data.bookings.find((b) => b.booking_id === selectedBookingId);
   const selectedPhotos = data.photos.filter((p) => p.booking_id === selectedBookingId);
   const pdfUrl = resolveRulesPdfUrl(pdfVersion);
+  const activeStatsReport = data.stats?.[statsWindow] ?? null;
+  const flaggedCount30d = data.stats?.last30d.summary.flaggedApartmentsCount ?? 0;
+
+  function handleDownloadStatsCsv() {
+    if (!activeStatsReport) return;
+    const csv = formatStatsAsCsv(activeStatsReport);
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `clubroom-stats-${statsWindow}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+  }
 
   return (
     <div className="stack-md">
@@ -409,11 +431,17 @@ export default function AdminDashboardPage() {
         )}
       </div>
 
-      {/* 5 Streamlined Tabs */}
+      {/* 6 Streamlined Tabs */}
       <div className="tabs" role="tablist">
         {(
           [
             ['overview', t('admin.tabBookings', { count: pendingBookings.length })],
+            [
+              'stats',
+              flaggedCount30d > 0
+                ? `${t('admin.tabStats')} (${flaggedCount30d})`
+                : t('admin.tabStats'),
+            ],
             ['inspections', t('admin.tabInspections', { count: overdueBookings.length })],
             ['rules_photos', t('admin.tabRulesPhotos')],
             ['texts', t('admin.tabTexts')],
@@ -529,6 +557,220 @@ export default function AdminDashboardPage() {
                   >
                     <Camera size={14} /> צילומים
                   </button>
+                </div>
+              ))}
+            </div>
+          </section>
+        </div>
+      )}
+
+      {/* TAB 2: USAGE STATS & ABUSE MONITORING */}
+      {tab === 'stats' && activeStatsReport && (
+        <div className="stack-md">
+          <section className="card stack-md">
+            <div className="row-between">
+              <div>
+                <h2 style={{ margin: 0, fontSize: 18 }}>
+                  <BarChart3 size={18} style={{ verticalAlign: 'text-bottom', marginLeft: 6 }} />
+                  {t('admin.statsTitle')}
+                </h2>
+                <p className="page-subtitle">{t('admin.statsSubtitle')}</p>
+              </div>
+              <div className="row">
+                {(
+                  [
+                    ['last30d', '30 ימים'],
+                    ['last90d', '90 ימים'],
+                    ['allTime', 'כל הזמן'],
+                  ] as Array<[StatsWindow, string]>
+                ).map(([wKey, wLabel]) => (
+                  <button
+                    key={wKey}
+                    type="button"
+                    className={`btn btn-sm ${statsWindow === wKey ? 'btn-primary' : 'btn-secondary'}`}
+                    onClick={() => setStatsWindow(wKey)}
+                  >
+                    {wLabel}
+                  </button>
+                ))}
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  onClick={handleDownloadStatsCsv}
+                >
+                  <Download size={14} /> {t('admin.statsExportCsv')}
+                </button>
+              </div>
+            </div>
+
+            <div className="kpi-grid">
+              <div className="kpi-card">
+                <span className="kpi-label">סה״כ הזמנות</span>
+                <span className="kpi-value">{activeStatsReport.summary.totalBookings}</span>
+                <span className="kpi-sub">
+                  {activeStatsReport.summary.activeNow} פעילות כרגע
+                </span>
+              </div>
+              <div className="kpi-card">
+                <span className="kpi-label">ביטולים</span>
+                <span className="kpi-value">{activeStatsReport.summary.cancelled}</span>
+                <span className="kpi-sub">
+                  {activeStatsReport.summary.cancellationRatePct}% מהזמנות ·{' '}
+                  {activeStatsReport.summary.lateCancellations} ברגע האחרון
+                </span>
+              </div>
+              <div className="kpi-card">
+                <span className="kpi-label">הזמנות בהתראה קצרה</span>
+                <span className="kpi-value">{activeStatsReport.summary.shortNoticeBookings}</span>
+                <span className="kpi-sub">
+                  עד {data.settings.short_notice_window_days} ימים קדימה
+                </span>
+              </div>
+              <div className="kpi-card">
+                <span className="kpi-label">שעות שימוש</span>
+                <span className="kpi-value">{activeStatsReport.summary.totalHoursBooked}</span>
+                <span className="kpi-sub">
+                  {activeStatsReport.summary.confirmedOrCompleted} הזמנות מאושרות/הסתיימו
+                </span>
+              </div>
+              <div className="kpi-card">
+                <span className="kpi-label">דירות לבדיקה</span>
+                <span
+                  className="kpi-value"
+                  style={{
+                    color:
+                      activeStatsReport.summary.flaggedApartmentsCount > 0
+                        ? 'var(--danger)'
+                        : 'var(--success)',
+                  }}
+                >
+                  {activeStatsReport.summary.flaggedApartmentsCount}
+                </span>
+                <span className="kpi-sub">
+                  {activeStatsReport.summary.overduePhotos} צילומים באיחור ·{' '}
+                  {activeStatsReport.summary.flaggedPhotos} דווחו כבעיה
+                </span>
+              </div>
+            </div>
+
+            {activeStatsReport.summary.flaggedApartmentsCount > 0 && (
+              <div className="alert alert-warn">
+                <AlertTriangle size={16} style={{ verticalAlign: 'text-bottom', marginLeft: 6 }} />
+                זוהו {activeStatsReport.summary.flaggedApartmentsCount} דירות עם דפוס חריג בטווח
+                הנבחר (ביטולים תכופים, ביטולים ברגע האחרון, שימוש חוזר בהתראה קצרה או חריגות
+                צילום).
+              </div>
+            )}
+
+            <div className="stats-table-wrap">
+              <table className="stats-table">
+                <thead>
+                  <tr>
+                    <th>דירה ודיירים</th>
+                    <th>פעילות כרגע</th>
+                    <th>הזמנות</th>
+                    <th>התראה קצרה</th>
+                    <th>ביטולים</th>
+                    <th>ברגע האחרון</th>
+                    <th>שעות</th>
+                    <th>צילומים</th>
+                    <th>בקרה</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {activeStatsReport.apartments.map((apt) => (
+                    <tr
+                      key={apt.apartment}
+                      className={apt.abuseSignals.length > 0 ? 'row-flagged' : undefined}
+                    >
+                      <td>
+                        <strong>דירה {apt.apartment}</strong>
+                        <div style={{ fontSize: 12, color: 'var(--ink-muted)' }}>
+                          {apt.residentNames.join(', ') || '—'}
+                        </div>
+                      </td>
+                      <td>{apt.activeBookings}</td>
+                      <td>
+                        <strong>{apt.totalBookings}</strong>
+                        <div style={{ fontSize: 11.5, color: 'var(--ink-soft)' }}>
+                          {apt.confirmedOrCompleted} אושרו
+                        </div>
+                      </td>
+                      <td>{apt.shortNoticeBookings}</td>
+                      <td>
+                        {apt.cancelled}
+                        {apt.totalBookings > 0 && (
+                          <span style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>
+                            {' '}
+                            ({apt.cancellationRatePct}%)
+                          </span>
+                        )}
+                      </td>
+                      <td>{apt.lateCancellations}</td>
+                      <td>{apt.totalHours}</td>
+                      <td>
+                        {apt.overduePhotos > 0 || apt.flaggedPhotos > 0 ? (
+                          <span className="badge badge-failed">
+                            {apt.overduePhotos} איחור / {apt.flaggedPhotos} בעיות
+                          </span>
+                        ) : (
+                          <span style={{ color: 'var(--ink-soft)' }}>תקין</span>
+                        )}
+                      </td>
+                      <td>
+                        {apt.abuseSignals.length > 0 ? (
+                          <div className="row" style={{ gap: 4, flexWrap: 'wrap' }}>
+                            {apt.abuseSignals.map((sig) => (
+                              <span key={sig} className="badge badge-failed">
+                                {ABUSE_SIGNAL_LABELS_HE[sig]}
+                              </span>
+                            ))}
+                          </div>
+                        ) : (
+                          <span className="badge badge-ok">תקין</span>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </section>
+
+          <section className="card stack-md">
+            <h2 style={{ margin: 0, fontSize: 18 }}>יומן פעילות אחרונה (Audit Log)</h2>
+            <div className="stack-sm">
+              {data.auditLogs.slice(0, 25).map((entry, idx) => (
+                <div key={`${entry.timestamp}-${idx}`} className="card-subtle row-between">
+                  <div>
+                    <div className="row" style={{ gap: 8 }}>
+                      <strong className="mono" style={{ fontSize: 12.5 }}>
+                        {entry.action}
+                      </strong>
+                      {entry.booking_id && (
+                        <span className="mono ltr" style={{ fontSize: 12, color: 'var(--ink-muted)' }}>
+                          {entry.booking_id}
+                        </span>
+                      )}
+                      <span
+                        className={`badge ${
+                          entry.status === 'error'
+                            ? 'badge-failed'
+                            : entry.status === 'warn'
+                              ? 'badge-pending'
+                              : 'badge-ok'
+                        }`}
+                      >
+                        {entry.status}
+                      </span>
+                    </div>
+                    <div style={{ fontSize: 12.5, color: 'var(--ink-muted)', marginTop: 3 }}>
+                      {entry.details}
+                    </div>
+                  </div>
+                  <span className="mono ltr" style={{ fontSize: 11.5, color: 'var(--ink-soft)' }}>
+                    {entry.timestamp.slice(0, 16).replace('T', ' ')}
+                  </span>
                 </div>
               ))}
             </div>
@@ -988,20 +1230,41 @@ export default function AdminDashboardPage() {
 
             <div className="form-grid-2">
               <div className="field">
-                <label className="label">מכסת הזמנות בחודש לדירה</label>
+                <label className="label">מקסימום הזמנות פעילות לדירה</label>
                 <input
                   type="number"
+                  min={1}
+                  max={10}
                   className="input"
-                  value={editSettings.max_bookings_per_apt_month}
+                  value={editSettings.max_active_bookings_per_apt}
                   onChange={(e) =>
                     setEditSettings({
                       ...editSettings,
-                      max_bookings_per_apt_month: Number(e.target.value),
+                      max_active_bookings_per_apt: Math.max(1, Math.min(10, Number(e.target.value))),
                     })
                   }
                 />
               </div>
 
+              <div className="field">
+                <label className="label">חלון הזמנה חופשית אם פנוי (ימים קדימה)</label>
+                <input
+                  type="number"
+                  min={0}
+                  max={14}
+                  className="input"
+                  value={editSettings.short_notice_window_days}
+                  onChange={(e) =>
+                    setEditSettings({
+                      ...editSettings,
+                      short_notice_window_days: Math.max(0, Math.min(14, Number(e.target.value))),
+                    })
+                  }
+                />
+              </div>
+            </div>
+
+            <div className="form-grid-2">
               <div className="field">
                 <label className="label">תזכורת סיום (דק׳ אחרי סיום)</label>
                 <input

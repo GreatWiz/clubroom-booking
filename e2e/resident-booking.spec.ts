@@ -9,20 +9,21 @@ test.describe('Resident Booking Journey (RTL, OTP, Rules PDF, 2h–24h Overnight
   test('signs in via OTP, previews Rules PDF, books a 24-hour overnight slot, sees next-day continuation, blocks overlap, and cancels', async ({
     page,
   }) => {
-    // 1. Unauthenticated home renders Hebrew RTL with 2–24 hour slot rules
+    // 1. Unauthenticated home renders Hebrew RTL with 2–24 hour & 1-active / 2-day rules
     await page.goto('/');
     await expect(page.locator('html')).toHaveAttribute('dir', 'rtl');
     await expect(page.locator('html')).toHaveAttribute('lang', 'he');
     await expect(page.locator('.info-strip')).toContainText('2–24');
+    await expect(page.locator('.info-strip')).toContainText('הזמנה פעילה');
 
     // Verify bundled Rules PDF is served cleanly over HTTP
     const pdfRes = await page.request.get('/api/rules-pdf');
     expect(pdfRes.status()).toBe(200);
     expect(pdfRes.headers()['content-type']).toContain('application/pdf');
 
-    // 2. Passwordless OTP sign-in as resident Dana (Apt 4ב)
-    await loginViaOtp(page, 'dana@oakwood.house');
-    await expect(page.getByText('דירה 4ב')).toBeVisible();
+    // 2. Passwordless OTP sign-in as resident Noa (Apt 9ד — no ongoing booking)
+    await loginViaOtp(page, 'noa@oakwood.house');
+    await expect(page.getByText('דירה 9ד')).toBeVisible();
 
     // 3. Navigate to next month so days 10 and 11 are guaranteed future & empty
     await page.getByRole('button', { name: 'חודש הבא' }).click();
@@ -103,5 +104,46 @@ test.describe('Resident Booking Journey (RTL, OTP, Rules PDF, 2h–24h Overnight
     await bookingCard.getByRole('button', { name: 'ביטול הזמנה' }).click();
     await expect(page.getByText('ההזמנה בוטלה והמפתח הזמני הוסר.')).toBeVisible();
     await expect(bookingCard).toContainText('בוטל');
+  });
+
+  test('enforces 1 ongoing order per apartment but allows booking a free slot within 2 days forward', async ({
+    page,
+  }) => {
+    // Dana (Apt 4ב) already has an ongoing seeded booking tomorrow 18:00–21:00
+    await loginViaOtp(page, 'dana@oakwood.house');
+    await expect(page.getByText('דירה 4ב')).toBeVisible();
+
+    // Trying to book >2 days forward (next month day 15) is blocked
+    await page.getByRole('button', { name: 'חודש הבא' }).click();
+    await page.locator('.cal-day', { hasText: /^15$/ }).click();
+    await page.locator('#open-booking-btn').click();
+    const blockedDialog = page.getByRole('dialog');
+    await blockedDialog.locator('#start-time').selectOption('14:00');
+    await blockedDialog.getByRole('button', { name: '2 שעות' }).click();
+    await blockedDialog.locator('#accept-rules').check();
+    await blockedDialog.locator('#submit-booking-btn').click();
+    await expect(blockedDialog.locator('.alert-error')).toContainText('הזמנה פעילה');
+    await blockedDialog.getByRole('button', { name: 'סגירה' }).click();
+
+    // Booking a free slot within 2 days forward (tomorrow 10:00–12:00) succeeds!
+    const tomorrow = new Date(Date.now() + 24 * 60 * 60 * 1000);
+    const tomorrowDate = tomorrow.toISOString().slice(0, 10);
+    const createRes = await page.request.post('/api/bookings', {
+      data: {
+        date: tomorrowDate,
+        start_time: '10:00',
+        end_time: '12:00',
+        guests_count: 6,
+        event_title: 'קפה בהתראה קצרה',
+        accepted_rules: true,
+      },
+    });
+    expect(createRes.status()).toBe(201);
+    const created = await createRes.json();
+    expect(created.booking?.booking_id).toBeTruthy();
+
+    // Clean up the extra short-notice booking
+    const delRes = await page.request.delete(`/api/bookings/${created.booking.booking_id}`);
+    expect(delRes.status()).toBe(200);
   });
 });

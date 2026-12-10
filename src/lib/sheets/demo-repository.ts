@@ -3,6 +3,7 @@ import path from 'path';
 import { normalizeIdentifier } from '@/lib/auth/otp';
 import type { DataRepository } from '@/lib/sheets/types';
 import type {
+  ApartmentStatsSheetRow,
   AuditLogEntry,
   Booking,
   BuildingSettings,
@@ -20,6 +21,7 @@ interface DemoStore {
   photos: InspectionPhoto[];
   texts?: Record<string, string>;
   audit: AuditLogEntry[];
+  apartmentStats?: ApartmentStatsSheetRow[];
 }
 
 const DEMO_DIR = path.join(process.cwd(), '.demo-data');
@@ -30,9 +32,13 @@ function buildInitialDemoStore(): DemoStore {
   const formatDate = (d: Date) => d.toISOString().slice(0, 10);
   const tomorrow = new Date(today.getTime() + 24 * 60 * 60 * 1000);
   const nextWeek = new Date(today.getTime() + 4 * 24 * 60 * 60 * 1000);
+  const tenDaysAgo = new Date(today.getTime() - 10 * 24 * 60 * 60 * 1000);
+  const fiveDaysAgo = new Date(today.getTime() - 5 * 24 * 60 * 60 * 1000);
 
   const tomorrowDate = formatDate(tomorrow);
   const nextWeekDate = formatDate(nextWeek);
+  const tenDaysAgoDate = formatDate(tenDaysAgo);
+  const fiveDaysAgoDate = formatDate(fiveDaysAgo);
   const nowIso = today.toISOString();
 
   return {
@@ -71,6 +77,17 @@ function buildInitialDemoStore(): DemoStore {
         preferred_channel: 'email',
         notes: 'שוכר',
       },
+      {
+        resident_id: 'RES-003',
+        full_name: 'נועה ברק',
+        apartment: '9ד',
+        email: 'noa@oakwood.house',
+        phone_e164: '+972504444444',
+        role: 'resident',
+        status: 'active',
+        preferred_channel: 'email',
+        notes: 'בעלת דירה',
+      },
     ],
     bookings: [
       {
@@ -94,8 +111,8 @@ function buildInitialDemoStore(): DemoStore {
         after_photos_status: 'not_started',
         post_booking_reminder_sent: false,
         overdue_alert_sent: false,
-        created_at: nowIso,
-        updated_at: nowIso,
+        created_at: fiveDaysAgo.toISOString(),
+        updated_at: fiveDaysAgo.toISOString(),
         admin_notes: '',
       },
       {
@@ -121,6 +138,56 @@ function buildInitialDemoStore(): DemoStore {
         overdue_alert_sent: false,
         created_at: nowIso,
         updated_at: nowIso,
+        admin_notes: '',
+      },
+      {
+        booking_id: `BK-${tenDaysAgoDate.replace(/-/g, '')}-HIST1`,
+        resident_id: 'RES-001',
+        apartment: '4ב',
+        resident_name: 'דנה כהן',
+        date: tenDaysAgoDate,
+        start_time: '17:00',
+        end_time: '20:00',
+        start_iso: `${tenDaysAgoDate}T15:00:00.000Z`,
+        end_iso: `${tenDaysAgoDate}T18:00:00.000Z`,
+        event_title: 'ערב סרט משפחתי',
+        guests_count: 12,
+        status: 'completed',
+        nuki_auth_id: '',
+        nuki_auth_type: 'keypad_pin',
+        nuki_access_code: '',
+        nuki_status: 'cleaned_up',
+        before_photos_status: 'complete',
+        after_photos_status: 'complete',
+        post_booking_reminder_sent: true,
+        overdue_alert_sent: false,
+        created_at: new Date(tenDaysAgo.getTime() - 3 * 24 * 60 * 60 * 1000).toISOString(),
+        updated_at: tenDaysAgo.toISOString(),
+        admin_notes: '',
+      },
+      {
+        booking_id: `BK-${fiveDaysAgoDate.replace(/-/g, '')}-HIST2`,
+        resident_id: 'RES-002',
+        apartment: '7ג',
+        resident_name: 'עומר שפירא',
+        date: fiveDaysAgoDate,
+        start_time: '19:00',
+        end_time: '22:00',
+        start_iso: `${fiveDaysAgoDate}T17:00:00.000Z`,
+        end_iso: `${fiveDaysAgoDate}T20:00:00.000Z`,
+        event_title: 'אירוע משפחתי',
+        guests_count: 18,
+        status: 'cancelled',
+        nuki_auth_id: '',
+        nuki_auth_type: 'keypad_pin',
+        nuki_access_code: '',
+        nuki_status: 'revoked',
+        before_photos_status: 'not_started',
+        after_photos_status: 'not_started',
+        post_booking_reminder_sent: false,
+        overdue_alert_sent: false,
+        created_at: tenDaysAgo.toISOString(),
+        updated_at: new Date(new Date(`${fiveDaysAgoDate}T17:00:00.000Z`).getTime() - 6 * 60 * 60 * 1000).toISOString(),
         admin_notes: '',
       },
     ],
@@ -298,5 +365,11 @@ export class DemoFileRepository implements DataRepository {
 
   async listAuditLogs(limit = 50): Promise<AuditLogEntry[]> {
     return [...this.load().audit].slice(-limit).reverse();
+  }
+
+  async saveApartmentStats(rows: ApartmentStatsSheetRow[]): Promise<void> {
+    const store = this.load();
+    store.apartmentStats = rows;
+    this.save(store);
   }
 }

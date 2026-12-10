@@ -5,6 +5,7 @@ import type { DataRepository } from '@/lib/sheets/types';
 import {
   HEADERS,
   SHEET_TABS,
+  apartmentStatsToRow,
   auditToRow,
   bookingToRow,
   checkpointToRow,
@@ -19,6 +20,7 @@ import {
   settingsToRows,
 } from '@/lib/sheets/schema';
 import type {
+  ApartmentStatsSheetRow,
   AuditLogEntry,
   Booking,
   BuildingSettings,
@@ -363,6 +365,57 @@ export class GoogleSheetsRepository implements DataRepository {
       .map(rowToAudit)
       .slice(-limit)
       .reverse();
+  }
+
+  private async ensureStatsTab(): Promise<void> {
+    if (this.getCached<boolean>('stats_tab_ready')) return;
+    const meta = await this.sheets.spreadsheets.get({
+      spreadsheetId: this.spreadsheetId,
+      fields: 'sheets.properties.title',
+    });
+    const exists = (meta.data.sheets ?? []).some(
+      (s) => s.properties?.title === SHEET_TABS.APARTMENT_STATS
+    );
+    if (!exists) {
+      await this.sheets.spreadsheets.batchUpdate({
+        spreadsheetId: this.spreadsheetId,
+        requestBody: {
+          requests: [
+            {
+              addSheet: {
+                properties: {
+                  title: SHEET_TABS.APARTMENT_STATS,
+                  gridProperties: { frozenRowCount: 1 },
+                },
+              },
+            },
+          ],
+        },
+      });
+      await this.sheets.spreadsheets.values.update({
+        spreadsheetId: this.spreadsheetId,
+        range: `${SHEET_TABS.APARTMENT_STATS}!A1:Q1`,
+        valueInputOption: 'RAW',
+        requestBody: { values: [[...HEADERS.APARTMENT_STATS]] },
+      });
+    }
+    this.setCached('stats_tab_ready', true);
+  }
+
+  async saveApartmentStats(rows: ApartmentStatsSheetRow[]): Promise<void> {
+    await this.ensureStatsTab();
+    await this.sheets.spreadsheets.values.clear({
+      spreadsheetId: this.spreadsheetId,
+      range: `${SHEET_TABS.APARTMENT_STATS}!A2:Q`,
+    });
+    if (rows.length > 0) {
+      await this.sheets.spreadsheets.values.update({
+        spreadsheetId: this.spreadsheetId,
+        range: `${SHEET_TABS.APARTMENT_STATS}!A2:Q${rows.length + 1}`,
+        valueInputOption: 'RAW',
+        requestBody: { values: rows.map(apartmentStatsToRow) },
+      });
+    }
   }
 }
 

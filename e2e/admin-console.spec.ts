@@ -70,7 +70,16 @@ test.describe('Committee Console (Rules PDF Upload, Live Editable Texts & Durati
     await page.getByRole('button', { name: 'איפוס לברירת מחדל' }).click();
     await expect(page.getByText('הטקסטים אופסו לברירת המחדל.')).toBeVisible();
 
-    // --- 3. Settings Tab (2h–24h Duration Limits & Persistence) ---
+    // --- 3. Usage Stats & Abuse Monitoring Tab ---
+    await page.getByRole('button', { name: /סטטיסטיקה ובקרה/ }).click();
+    await expect(page.getByText('סטטיסטיקות שימוש וניטור חריגות')).toBeVisible();
+    await expect(page.locator('.stats-table')).toContainText('דירה 4ב');
+    await expect(page.locator('.stats-table')).toContainText('דירה 7ג');
+    await page.getByRole('button', { name: '90 ימים' }).click();
+    await page.getByRole('button', { name: 'כל הזמן' }).click();
+    await expect(page.getByText('יומן פעילות אחרונה (Audit Log)')).toBeVisible();
+
+    // --- 4. Settings Tab (2h–24h Duration, 1 Active / 2-Day Window & Persistence) ---
     await page.getByRole('button', { name: 'הגדרות ודיירים' }).click();
     const minHoursInput = page
       .locator('.field', { hasText: 'משך הזמנה מינימלי (שעות)' })
@@ -78,8 +87,16 @@ test.describe('Committee Console (Rules PDF Upload, Live Editable Texts & Durati
     const maxHoursInput = page
       .locator('.field', { hasText: 'משך הזמנה מקסימלי (שעות)' })
       .locator('input');
+    const activeLimitInput = page
+      .locator('.field', { hasText: 'מקסימום הזמנות פעילות לדירה' })
+      .locator('input');
+    const shortNoticeInput = page
+      .locator('.field', { hasText: 'חלון הזמנה חופשית אם פנוי (ימים קדימה)' })
+      .locator('input');
     await expect(minHoursInput).toHaveValue('2');
     await expect(maxHoursInput).toHaveValue('24');
+    await expect(activeLimitInput).toHaveValue('1');
+    await expect(shortNoticeInput).toHaveValue('2');
 
     const showAptCheckbox = page.getByLabel('הצג מספרי דירות בלוח השנה');
     await showAptCheckbox.check();
@@ -91,7 +108,7 @@ test.describe('Committee Console (Rules PDF Upload, Live Editable Texts & Durati
     await page.getByRole('button', { name: 'הגדרות ודיירים' }).click();
     await expect(page.getByLabel('הצג מספרי דירות בלוח השנה')).toBeChecked();
 
-    // --- 4. Run Sync / Cron endpoint via Admin button ---
+    // --- 5. Run Sync / Cron endpoint via Admin button ---
     await page.getByRole('button', { name: 'הרץ סנכרון ותזכורות' }).click();
     await expect(page.getByText(/הסנכרון הושלם:/)).toBeVisible();
   });

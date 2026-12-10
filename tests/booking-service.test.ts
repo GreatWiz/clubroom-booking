@@ -150,8 +150,9 @@ describe('End-to-end Booking, Nuki, Photo Wizard & Post-Booking Reminder Service
     });
 
     it('suspending a resident cancels their upcoming bookings and revokes door codes', async () => {
-      const a = await book(5);
-      const b = await book(6);
+      const a = await book(5); // advance booking (counts as ongoing order)
+      const b = await book(1); // within 2-day short-notice window (allowed because room is free)
+      expect(repo.apartmentStats.find((r) => r.apartment === '4B')?.active_now).toBe(2);
       const cancelled = await suspendResidentAccess(repo.residents[0], repo.residents[1].resident_id);
       expect(cancelled).toBe(2);
       for (const id of [a.booking_id, b.booking_id]) {
@@ -160,6 +161,9 @@ describe('End-to-end Booking, Nuki, Photo Wizard & Post-Booking Reminder Service
         expect(after?.nuki_status).toBe('revoked');
       }
       expect(repo.audit.some((e) => e.action === 'RESIDENT_ACCESS_SUSPENDED')).toBe(true);
+      const statsRow = repo.apartmentStats.find((r) => r.apartment === '4B');
+      expect(statsRow?.active_now).toBe(0);
+      expect(statsRow?.total_cancellations).toBeGreaterThanOrEqual(2);
     });
 
     it('blocks resident photo uploads to cancelled bookings', async () => {

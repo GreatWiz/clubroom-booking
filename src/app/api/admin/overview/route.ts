@@ -6,6 +6,7 @@ import { serverText } from '@/lib/i18n/server-texts';
 import { getRepository } from '@/lib/sheets/repository';
 import { getNukiClient } from '@/lib/nuki/client';
 import { getConfig } from '@/lib/config';
+import { computeUsageStatsBundle } from '@/lib/stats/usage-stats';
 
 const patchSettingsSchema = z.object({
   type: z.literal('settings'),
@@ -18,7 +19,8 @@ const patchSettingsSchema = z.object({
     max_duration_minutes: z.coerce.number().int().min(60).max(1440).optional(),
     buffer_before_minutes: z.coerce.number().int().min(0).max(120).optional(),
     buffer_after_minutes: z.coerce.number().int().min(0).max(120).optional(),
-    max_bookings_per_apt_month: z.coerce.number().int().min(1).max(31).optional(),
+    max_active_bookings_per_apt: z.coerce.number().int().min(1).max(10).optional(),
+    short_notice_window_days: z.coerce.number().int().min(0).max(14).optional(),
     max_guests: z.coerce.number().int().min(1).max(500).optional(),
     require_admin_approval: z.boolean().optional(),
     nuki_mode: z.enum(['keypad_pin', 'app_invite', 'disabled']).optional(),
@@ -56,7 +58,7 @@ export async function GET() {
       repo.listBookings(),
       repo.listCheckpoints(),
       repo.listPhotos(),
-      repo.listAuditLogs(40),
+      repo.listAuditLogs(100),
       getNukiClient()
         .getLockHealth()
         .catch((err) => ({
@@ -74,6 +76,13 @@ export async function GET() {
     ]);
 
   const sortedBookings = [...bookings].sort((a, b) => b.start_iso.localeCompare(a.start_iso));
+  const stats = computeUsageStatsBundle({
+    bookings,
+    residents,
+    photos,
+    auditLogs,
+    settings,
+  });
 
   return NextResponse.json({
     demoMode: getConfig().DEMO_MODE,
@@ -87,6 +96,7 @@ export async function GET() {
     photos,
     auditLogs,
     lockHealth,
+    stats,
   });
 }
 

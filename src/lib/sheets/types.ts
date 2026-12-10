@@ -1,4 +1,5 @@
 import type {
+  ApartmentStatsSheetRow,
   AuditLogEntry,
   Booking,
   BuildingSettings,
@@ -38,4 +39,6 @@ export interface DataRepository {
 
   appendAudit(entry: AuditLogEntry): Promise<void>;
   listAuditLogs(limit?: number): Promise<AuditLogEntry[]>;
+
+  saveApartmentStats(rows: ApartmentStatsSheetRow[]): Promise<void>;
 }

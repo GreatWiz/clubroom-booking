@@ -66,7 +66,8 @@ Key-value table (`key`, `value`) controlling building policy. Defaults live in [
 | `max_duration_minutes` | `1440` | Maximum booking length (**24 hours**) |
 | `buffer_before_minutes` | `15` | Turnover buffer & early Nuki PIN activation before start |
 | `buffer_after_minutes` | `15` | Turnover buffer & grace Nuki PIN window after end |
-| `max_bookings_per_apt_month` | `2` | Monthly apartment quota (bypassed by `admin`) |
+| `max_active_bookings_per_apt` | `1` | Maximum simultaneous ongoing (`pending`/`confirmed`, `end_iso > now`) bookings per apartment (bypassed by `admin`) |
+| `short_notice_window_days` | `2` | Days forward where any resident can book a free room regardless of their active-booking limit (`0` disables) |
 | `max_advance_days` | `60` | Maximum advance booking horizon |
 | `max_guests` | `30` | Maximum allowed guest count |
 | `require_admin_approval` | `false` | If `true`, new bookings start as `pending` until approved |
@@ -100,7 +101,10 @@ Metadata index linking uploaded binary files to bookings and checkpoints (`photo
 Key-value table (`key`, `value`) storing live UI copy overrides layered on top of [`config/texts.he.json`](../config/texts.he.json). Only non-default values need to be stored as overrides.
 
 ### 7. `AuditLog`
-Append-only audit trail (`timestamp`, `actor_id`, `action`, `booking_id`, `status` [`ok` \| `error` \| `warn`], `details`) recording bookings, approvals, cancellations, Nuki provisioning/failures, photo uploads, cron reminders, and settings changes.
+Append-only audit trail (`timestamp`, `actor_id`, `action`, `booking_id`, `status` [`ok` \| `error` \| `warn`], `details`) recording bookings (including `short_notice=yes|no`), approvals, cancellations (including `hours_before`, `late=yes|no`, `role`), Nuki provisioning/failures, photo uploads, cron reminders, and settings changes.
+
+### 8. `ApartmentStats`
+Auto-maintained per-apartment abuse & usage summary refreshed after booking/cancellation/approval events and on every cron sync (lazily created if missing on an existing spreadsheet): `apartment`, `residents`, `active_now`, `bookings_30d`, `cancellations_30d`, `late_cancellations_30d`, `short_notice_30d`, `hours_30d`, `total_bookings`, `total_cancellations`, `total_late_cancellations`, `total_short_notice`, `total_hours`, `overdue_photos`, `flagged_photos`, `abuse_flags`, `updated_at`.
 
 ---
 

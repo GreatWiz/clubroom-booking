@@ -1,5 +1,6 @@
 import type {
   AdminReviewStatus,
+  ApartmentStatsSheetRow,
   AuditLogEntry,
   Booking,
   BookingStatus,
@@ -27,6 +28,7 @@ export const SHEET_TABS = {
   INSPECTION_PHOTOS: 'InspectionPhotos',
   TEXTS: 'Texts',
   AUDIT_LOG: 'AuditLog',
+  APARTMENT_STATS: 'ApartmentStats',
 } as const;
 
 export const HEADERS = {
@@ -91,6 +93,25 @@ export const HEADERS = {
   ],
   TEXTS: ['key', 'value'],
   AUDIT_LOG: ['timestamp', 'actor_id', 'action', 'booking_id', 'status', 'details'],
+  APARTMENT_STATS: [
+    'apartment',
+    'residents',
+    'active_now',
+    'bookings_30d',
+    'cancellations_30d',
+    'late_cancellations_30d',
+    'short_notice_30d',
+    'hours_30d',
+    'total_bookings',
+    'total_cancellations',
+    'total_late_cancellations',
+    'total_short_notice',
+    'total_hours',
+    'overdue_photos',
+    'flagged_photos',
+    'abuse_flags',
+    'updated_at',
+  ],
 } as const;
 
 const toBool = (v: string | undefined, fallback = false): boolean => {
@@ -220,9 +241,13 @@ export function rowsToSettings(rows: string[][]): BuildingSettings {
       map.get('buffer_after_minutes'),
       DEFAULT_SETTINGS.buffer_after_minutes
     ),
-    max_bookings_per_apt_month: toNum(
-      map.get('max_bookings_per_apt_month'),
-      DEFAULT_SETTINGS.max_bookings_per_apt_month
+    max_active_bookings_per_apt: toNum(
+      map.get('max_active_bookings_per_apt'),
+      DEFAULT_SETTINGS.max_active_bookings_per_apt
+    ),
+    short_notice_window_days: toNum(
+      map.get('short_notice_window_days'),
+      DEFAULT_SETTINGS.short_notice_window_days
     ),
     max_advance_days: toNum(map.get('max_advance_days'), DEFAULT_SETTINGS.max_advance_days),
     max_guests: toNum(map.get('max_guests'), DEFAULT_SETTINGS.max_guests),
@@ -263,7 +288,8 @@ export function settingsToRows(s: BuildingSettings): string[][] {
     ['max_duration_minutes', String(s.max_duration_minutes)],
     ['buffer_before_minutes', String(s.buffer_before_minutes)],
     ['buffer_after_minutes', String(s.buffer_after_minutes)],
-    ['max_bookings_per_apt_month', String(s.max_bookings_per_apt_month)],
+    ['max_active_bookings_per_apt', String(s.max_active_bookings_per_apt)],
+    ['short_notice_window_days', String(s.short_notice_window_days)],
     ['max_advance_days', String(s.max_advance_days)],
     ['max_guests', String(s.max_guests)],
     ['require_admin_approval', String(s.require_admin_approval)],
@@ -351,4 +377,26 @@ export function rowToAudit(row: string[]): AuditLogEntry {
     status: (row[4] === 'error' || row[4] === 'warn' ? row[4] : 'ok') as AuditLogEntry['status'],
     details: row[5] ?? '',
   };
+}
+
+export function apartmentStatsToRow(r: ApartmentStatsSheetRow): string[] {
+  return [
+    r.apartment,
+    r.residents,
+    String(r.active_now),
+    String(r.bookings_30d),
+    String(r.cancellations_30d),
+    String(r.late_cancellations_30d),
+    String(r.short_notice_30d),
+    String(r.hours_30d),
+    String(r.total_bookings),
+    String(r.total_cancellations),
+    String(r.total_late_cancellations),
+    String(r.total_short_notice),
+    String(r.total_hours),
+    String(r.overdue_photos),
+    String(r.flagged_photos),
+    r.abuse_flags,
+    r.updated_at,
+  ];
 }
