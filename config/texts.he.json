@@ -15,7 +15,7 @@
   "login.title": "כניסת דיירים",
   "login.otpTitle": "הזנת קוד אימות",
   "login.subtitle": "התחברו עם המייל או הטלפון הרשום בוועד — ללא סיסמה.",
-  "login.otpSubtitle": "שלחנו קוד בן 6 ספרות אל {dest}.",
+  "login.otpSubtitle": "אם {dest} רשום אצל ועד הבית, שלחנו קוד בן 6 ספרות לכתובת המייל של הדייר.",
   "login.identifierLabel": "אימייל או מספר טלפון",
   "login.identifierPlaceholder": "name@email.com / +972501234567",
   "login.sendCode": "שלח קוד אימות",
@@ -28,6 +28,12 @@
   "login.demoAccountsTitle": "כניסה מהירה (דמו)",
   "login.demoCodeLabel": "קוד הדגמה:",
   "login.autoFill": "מלא אוטומטית",
+  "login.resend": "שליחת קוד חדש",
+  "login.resendIn": "ניתן לבקש קוד חדש בעוד {seconds} שניות",
+  "login.cooldown": "כבר נשלח קוד לאחרונה. ניתן לבקש קוד חדש בעוד {seconds} שניות.",
+  "login.tooManyCodes": "נשלחו יותר מדי קודי אימות. נסו שוב מאוחר יותר.",
+  "login.invalidCode": "הקוד שגוי, שפג תוקפו או שכבר נעשה בו שימוש. בקשו קוד חדש ונסו שוב.",
+  "login.tooManyAttempts": "יותר מדי ניסיונות שגויים. נסו שוב בעוד 15 דקות.",
 
   "home.title": "הזמנת מועדון הדיירים",
   "home.subtitle": "בחרו תאריך בלוח השנה להזמנה מהירה.",
@@ -161,5 +167,15 @@
   "errors.pastTime": "לא ניתן להזמין מועד שכבר עבר.",
   "errors.tooFarAhead": "ניתן להזמין עד {days} ימים מראש.",
   "errors.conflict": "השעות מתנגשות עם הזמנה קיימת ({start}–{end}, כולל מרווח של {buffer} דק׳).",
-  "errors.monthlyQuota": "דירה {apt} הגיעה למכסה החודשית של {limit} הזמנות בחודש {month}."
+  "errors.monthlyQuota": "דירה {apt} הגיעה למכסה החודשית של {limit} הזמנות בחודש {month}.",
+  "errors.rateLimited": "בוצעו יותר מדי פעולות בזמן קצר. נסו שוב מאוחר יותר.",
+  "errors.tooManyBookings": "נוצרו יותר מדי הזמנות היום. נסו שוב מחר או פנו לוועד הבית.",
+  "errors.tooManyCancels": "בוצעו יותר מדי ביטולים היום. נסו שוב מחר או פנו לוועד הבית.",
+  "errors.tooManyUploads": "הועלו יותר מדי צילומים בזמן קצר. נסו שוב מאוחר יותר.",
+  "errors.invalidImage": "ניתן להעלות רק תמונות JPEG, PNG או WebP.",
+  "errors.photoWindowClosed": "לא ניתן להעלות צילומים להזמנה זו (בוטלה או שחלפו יותר מ-48 שעות מסיומה).",
+  "errors.invalidPdf": "הקובץ אינו PDF תקין.",
+  "errors.imageTooLarge": "התמונה גדולה מדי (עד 4MB).",
+  "errors.pdfTooLarge": "גודל הקובץ חורג מ-5MB.",
+  "errors.selfRoleChange": "לא ניתן לשנות את התפקיד או הסטטוס של עצמך. בקשו מחבר ועד אחר."
 }

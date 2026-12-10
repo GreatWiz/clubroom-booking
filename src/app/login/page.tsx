@@ -18,6 +18,8 @@ export default function LoginPage() {
   const [demoMode, setDemoMode] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [resendAt, setResendAt] = useState(0);
+  const [nowMs, setNowMs] = useState(0);
 
   useEffect(() => {
     apiFetch('/api/auth/me')
@@ -29,8 +31,22 @@ export default function LoginPage() {
       .catch(() => {});
   }, [router]);
 
-  async function handleRequestOtp(e: React.FormEvent) {
-    e.preventDefault();
+  // Resend countdown (server enforces one code per identifier per minute anyway).
+  useEffect(() => {
+    if (step !== 'otp' || resendAt === 0) return;
+    const tick = () => setNowMs(Date.now());
+    const first = setTimeout(tick, 0);
+    const id = setInterval(tick, 1000);
+    return () => {
+      clearTimeout(first);
+      clearInterval(id);
+    };
+  }, [step, resendAt]);
+
+  const resendSecondsLeft = Math.max(0, Math.ceil((resendAt - nowMs) / 1000));
+
+  async function handleRequestOtp(e?: React.FormEvent) {
+    e?.preventDefault();
     setError('');
     setBusy(true);
     try {
@@ -49,8 +65,11 @@ export default function LoginPage() {
         return;
       }
       setChallengeToken(data.challengeToken);
-      setMaskedDest(data.maskedDestination || identifier);
+      setMaskedDest(identifier.trim());
       setDemoCode(data.demoCode || null);
+      setCode('');
+      setResendAt(Date.now() + (Number(data.resendAfterSeconds) || 60) * 1000);
+      setNowMs(Date.now());
       setStep('otp');
     } catch {
       setError('שגיאת תקשורת. אנא נסו שוב.');
@@ -194,6 +213,18 @@ export default function LoginPage() {
             >
               <CheckCircle2 size={17} />
               {busy ? t('login.verifying') : t('login.verify')}
+            </button>
+
+            <button
+              type="button"
+              id="resend-code-btn"
+              className="btn btn-secondary btn-sm btn-full"
+              disabled={busy || resendSecondsLeft > 0}
+              onClick={() => handleRequestOtp()}
+            >
+              {resendSecondsLeft > 0
+                ? t('login.resendIn', { seconds: resendSecondsLeft })
+                : t('login.resend')}
             </button>
 
             <button

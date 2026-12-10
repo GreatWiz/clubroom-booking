@@ -5,6 +5,7 @@ import { getPhotoStorage } from '@/lib/storage/adapter';
 import {
   computeNukiAccessWindow,
   computePhotoCompletionStatus,
+  findOverlappingBooking,
   getCheckpointsForStage,
   validateBookingCandidate,
   type CreateBookingCandidate,
@@ -17,8 +18,10 @@ import {
   sendPostBookingReminderNotification,
 } from '@/lib/notifications/router';
 import type { Booking, InspectionPhoto, PhotoStage, Resident } from '@/lib/types';
+import { withDistributedLock } from '@/lib/security/rate-limit';
 
-// Lightweight in-process mutex guarding read->check->write booking sequences
+// In-process queue (cheap, avoids lock polling within one instance) + a distributed lock in the
+// shared store so parallel requests on different serverless instances can't double-book (SEC-10).
 let bookingLockChain = Promise.resolve();
 
 async function withBookingLock<T>(fn: () => Promise<T>): Promise<T> {
@@ -30,11 +33,14 @@ async function withBookingLock<T>(fn: () => Promise<T>): Promise<T> {
   bookingLockChain = prev.then(() => next);
   await prev;
   try {
-    return await fn();
+    return await withDistributedLock('booking', fn);
   } finally {
     release();
   }
 }
+
+/** Photos may be uploaded until this long after the booking ends (SEC-12). */
+const PHOTO_UPLOAD_GRACE_MS = 48 * 60 * 60 * 1000;
 
 function generateBookingId(date: string): string {
   const compact = date.replace(/-/g, '');
@@ -42,7 +48,7 @@ function generateBookingId(date: string): string {
   return `BK-${compact}-${suffix}`;
 }
 
-import { mergeTexts } from '@/lib/i18n/texts';
+import { formatText, mergeTexts } from '@/lib/i18n/texts';
 
 export async function createBookingForResident(
   resident: Resident,
@@ -52,7 +58,8 @@ export async function createBookingForResident(
     const repo = getRepository();
     const [settings, existingBookings, customTexts] = await Promise.all([
       repo.getSettings(),
-      repo.listBookings(),
+      // Fresh read inside the lock: never validate against a stale per-instance cache.
+      repo.listBookings({ fresh: true }),
       repo.getTexts(),
     ]);
 
@@ -186,15 +193,31 @@ export async function approveOrRejectBooking(
     repo.getSettings(),
   ]);
   if (!booking) throw new Error('Booking not found');
+  // Only pending requests can be decided (no approving cancelled/rejected bookings — SEC-17).
+  if (booking.status !== 'pending') throw new Error('Booking is not pending approval');
   const owner = await repo.findResidentById(booking.resident_id);
 
   if (decision === 'reject') {
+    let nukiStatus = booking.nuki_status;
     if (booking.nuki_auth_id) {
-      await getNukiClient().revokeAccess(booking.nuki_auth_id).catch(() => {});
+      try {
+        await getNukiClient().revokeAccess(booking.nuki_auth_id);
+        nukiStatus = 'revoked';
+      } catch (err) {
+        // Keep the real status so cron cleanup retries; never claim "revoked" when it isn't (SEC-09).
+        await repo.appendAudit({
+          timestamp: new Date().toISOString(),
+          actor_id: admin.resident_id,
+          action: 'NUKI_REVOKE_FAILED',
+          booking_id: bookingId,
+          status: 'error',
+          details: String(err),
+        });
+      }
     }
     const updated = await repo.updateBooking(bookingId, {
       status: 'rejected',
-      nuki_status: booking.nuki_auth_id ? 'revoked' : booking.nuki_status,
+      nuki_status: nukiStatus,
       admin_notes: adminNotes,
     });
     await repo.appendAudit({
@@ -211,7 +234,14 @@ export async function approveOrRejectBooking(
     return updated;
   }
 
-  // Approve -> provision Nuki key
+  // Approve -> re-check overlap against confirmed bookings, then provision Nuki key
+  const allBookings = await repo.listBookings({ fresh: true });
+  const clash = findOverlappingBooking(booking, allBookings, settings, ['confirmed']);
+  if (clash) {
+    throw new Error(
+      `Cannot approve: overlaps confirmed booking ${clash.booking_id} (${clash.date} ${clash.start_time}-${clash.end_time})`
+    );
+  }
   let patch: Partial<Booking> = { status: 'confirmed', admin_notes: adminNotes };
   if (settings.nuki_mode !== 'disabled') {
     const window = computeNukiAccessWindow(booking.start_iso, booking.end_iso, settings);
@@ -275,6 +305,9 @@ export async function cancelBooking(
   if (actor.role !== 'admin' && booking.resident_id !== actor.resident_id) {
     throw new Error('Forbidden');
   }
+  if (booking.status !== 'pending' && booking.status !== 'confirmed') {
+    throw new Error('Booking cannot be cancelled in its current status');
+  }
 
   let nukiStatus = booking.nuki_status;
   if (booking.nuki_auth_id && booking.nuki_status === 'issued') {
@@ -321,8 +354,15 @@ export async function retryNukiKey(admin: Resident, bookingId: string): Promise<
     repo.getSettings(),
   ]);
   if (!booking) throw new Error('Booking not found');
+  if (booking.status !== 'confirmed') throw new Error('Only confirmed bookings can get a new key');
+  if (new Date(booking.end_iso).getTime() < Date.now()) throw new Error('Booking has already ended');
   const owner = await repo.findResidentById(booking.resident_id);
   const window = computeNukiAccessWindow(booking.start_iso, booking.end_iso, settings);
+
+  // Revoke the previous authorization first so a retry never leaves two valid PINs (SEC-09).
+  if (booking.nuki_auth_id && booking.nuki_status === 'issued') {
+    await getNukiClient().revokeAccess(booking.nuki_auth_id);
+  }
 
   const res = await getNukiClient().provisionAccess({
     mode: settings.nuki_mode,
@@ -357,6 +397,47 @@ export async function retryNukiKey(admin: Resident, bookingId: string): Promise<
   return updated;
 }
 
+/**
+ * Called when a resident is suspended/removed: cancels their upcoming bookings and revokes any
+ * door PINs so suspension really cuts physical access (SEC-08). Returns the number cancelled.
+ */
+export async function suspendResidentAccess(admin: Resident, residentId: string): Promise<number> {
+  const repo = getRepository();
+  const now = Date.now();
+  const bookings = await repo.listBookings({ fresh: true });
+  const upcoming = bookings.filter(
+    (b) =>
+      b.resident_id === residentId &&
+      (b.status === 'pending' || b.status === 'confirmed') &&
+      new Date(b.end_iso).getTime() > now
+  );
+  let cancelled = 0;
+  for (const b of upcoming) {
+    try {
+      await cancelBooking(admin, b.booking_id);
+      cancelled++;
+    } catch (err) {
+      await repo.appendAudit({
+        timestamp: new Date().toISOString(),
+        actor_id: admin.resident_id,
+        action: 'SUSPEND_CANCEL_FAILED',
+        booking_id: b.booking_id,
+        status: 'error',
+        details: String(err),
+      });
+    }
+  }
+  await repo.appendAudit({
+    timestamp: new Date().toISOString(),
+    actor_id: admin.resident_id,
+    action: 'RESIDENT_ACCESS_SUSPENDED',
+    booking_id: '',
+    status: 'ok',
+    details: `${residentId}: cancelled ${cancelled} upcoming booking(s) and revoked their door codes`,
+  });
+  return cancelled;
+}
+
 export async function saveWizardPhoto(params: {
   actor: Resident;
   bookingId: string;
@@ -374,6 +455,14 @@ export async function saveWizardPhoto(params: {
   if (!booking) throw new Error('Booking not found');
   if (params.actor.role !== 'admin' && booking.resident_id !== params.actor.resident_id) {
     throw new Error('Forbidden');
+  }
+  if (params.actor.role !== 'admin') {
+    const uploadAllowed =
+      ['pending', 'confirmed', 'completed'].includes(booking.status) &&
+      Date.now() <= new Date(booking.end_iso).getTime() + PHOTO_UPLOAD_GRACE_MS;
+    if (!uploadAllowed) {
+      throw new Error(formatText(mergeTexts(await repo.getTexts()), 'errors.photoWindowClosed'));
+    }
   }
 
   const stageCheckpoints = getCheckpointsForStage(checkpoints, params.stage);

@@ -1,112 +1,15 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import { setRepositoryForTests } from '@/lib/sheets/repository';
-import type { DataRepository } from '@/lib/sheets/types';
 import {
+  approveOrRejectBooking,
   cancelBooking,
   createBookingForResident,
+  retryNukiKey,
   runScheduledSync,
   saveWizardPhoto,
+  suspendResidentAccess,
 } from '@/lib/bookings/service';
-import {
-  DEFAULT_CHECKPOINTS,
-  DEFAULT_SETTINGS,
-  type AuditLogEntry,
-  type Booking,
-  type BuildingSettings,
-  type InspectionPhoto,
-  type PhotoCheckpoint,
-  type Resident,
-} from '@/lib/types';
-
-class InMemoryRepo implements DataRepository {
-  settings: BuildingSettings = { ...DEFAULT_SETTINGS };
-  residents: Resident[] = [
-    {
-      resident_id: 'RES-ADMIN',
-      full_name: 'Admin',
-      apartment: '1A',
-      email: 'admin@test.house',
-      phone_e164: '+972501111111',
-      role: 'admin',
-      status: 'active',
-      preferred_channel: 'email',
-      notes: '',
-    },
-    {
-      resident_id: 'RES-001',
-      full_name: 'Dana',
-      apartment: '4B',
-      email: 'dana@test.house',
-      phone_e164: '+972502222222',
-      role: 'resident',
-      status: 'active',
-      preferred_channel: 'email',
-      notes: '',
-    },
-  ];
-  bookings: Booking[] = [];
-  checkpoints: PhotoCheckpoint[] = [...DEFAULT_CHECKPOINTS];
-  photos: InspectionPhoto[] = [];
-  audit: AuditLogEntry[] = [];
-
-  async getSettings() { return this.settings; }
-  async updateSettings(p: Partial<BuildingSettings>) {
-    this.settings = { ...this.settings, ...p };
-    return this.settings;
-  }
-  async listResidents() { return this.residents; }
-  async findResidentById(id: string) { return this.residents.find((r) => r.resident_id === id) ?? null; }
-  async findResidentByIdentifier(id: string) {
-    return this.residents.find((r) => r.email === id.toLowerCase() || r.phone_e164 === id) ?? null;
-  }
-  async upsertResident(r: Resident) {
-    const idx = this.residents.findIndex((x) => x.resident_id === r.resident_id);
-    if (idx === -1) this.residents.push(r);
-    else this.residents[idx] = r;
-    return r;
-  }
-  async listBookings() { return this.bookings; }
-  async findBookingById(id: string) { return this.bookings.find((b) => b.booking_id === id) ?? null; }
-  async createBooking(b: Booking) {
-    this.bookings.push(b);
-    return b;
-  }
-  async updateBooking(id: string, patch: Partial<Booking>) {
-    const idx = this.bookings.findIndex((b) => b.booking_id === id);
-    this.bookings[idx] = { ...this.bookings[idx], ...patch };
-    return this.bookings[idx];
-  }
-  async listCheckpoints() { return this.checkpoints; }
-  async saveCheckpoints(c: PhotoCheckpoint[]) {
-    this.checkpoints = c;
-    return c;
-  }
-  async listPhotos(bookingId?: string) {
-    return bookingId ? this.photos.filter((p) => p.booking_id === bookingId) : this.photos;
-  }
-  async findPhotoById(id: string) { return this.photos.find((p) => p.photo_id === id) ?? null; }
-  async upsertPhoto(p: InspectionPhoto) {
-    const idx = this.photos.findIndex(
-      (x) => x.booking_id === p.booking_id && x.checkpoint_id === p.checkpoint_id && x.stage === p.stage
-    );
-    if (idx === -1) this.photos.push(p);
-    else this.photos[idx] = p;
-    return p;
-  }
-  async updatePhotoReview(id: string, status: InspectionPhoto['admin_review_status']) {
-    const idx = this.photos.findIndex((p) => p.photo_id === id);
-    this.photos[idx] = { ...this.photos[idx], admin_review_status: status };
-    return this.photos[idx];
-  }
-  texts: Record<string, string> = {};
-  async getTexts() { return this.texts; }
-  async saveTexts(t: Record<string, string>) {
-    this.texts = t;
-    return this.texts;
-  }
-  async appendAudit(e: AuditLogEntry) { this.audit.push(e); }
-  async listAuditLogs(limit = 50) { return this.audit.slice(-limit); }
-}
+import { InMemoryRepo } from './helpers/in-memory-repo';
 
 describe('End-to-end Booking, Nuki, Photo Wizard & Post-Booking Reminder Service', () => {
   let repo: InMemoryRepo;
@@ -204,5 +107,93 @@ describe('End-to-end Booking, Nuki, Photo Wizard & Post-Booking Reminder Service
     const cancelled = await cancelBooking(resident, created.booking!.booking_id);
     expect(cancelled.status).toBe('cancelled');
     expect(cancelled.nuki_status).toBe('revoked');
+  });
+
+  describe('security guards (SEC-08/09/12/17)', () => {
+    async function book(daysAhead: number, start = '18:00', end = '20:00') {
+      const date = new Date(Date.now() + daysAhead * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+      const res = await createBookingForResident(repo.residents[1], {
+        date,
+        start_time: start,
+        end_time: end,
+        guests_count: 5,
+        event_title: 'Test',
+        accepted_rules: true,
+      });
+      expect(res.error).toBeUndefined();
+      return res.booking!;
+    }
+
+    it('only approves or rejects pending requests', async () => {
+      const confirmed = await book(2);
+      await expect(approveOrRejectBooking(repo.residents[0], confirmed.booking_id, 'approve')).rejects.toThrow(
+        /not pending/
+      );
+      await cancelBooking(repo.residents[1], confirmed.booking_id);
+      await expect(approveOrRejectBooking(repo.residents[0], confirmed.booking_id, 'approve')).rejects.toThrow(
+        /not pending/
+      );
+    });
+
+    it('refuses to approve a pending request that overlaps a confirmed booking', async () => {
+      const confirmed = await book(3);
+      // Simulate a racing pending request for the same slot (created on another instance)
+      repo.bookings.push({ ...confirmed, booking_id: 'BK-RACE', status: 'pending', nuki_auth_id: '', nuki_access_code: '' });
+      await expect(approveOrRejectBooking(repo.residents[0], 'BK-RACE', 'approve')).rejects.toThrow(/overlaps/);
+    });
+
+    it('does not cancel twice or resurrect cancelled bookings via retry', async () => {
+      const b = await book(4);
+      await cancelBooking(repo.residents[1], b.booking_id);
+      await expect(cancelBooking(repo.residents[1], b.booking_id)).rejects.toThrow(/cannot be cancelled/);
+      await expect(retryNukiKey(repo.residents[0], b.booking_id)).rejects.toThrow(/confirmed/);
+    });
+
+    it('suspending a resident cancels their upcoming bookings and revokes door codes', async () => {
+      const a = await book(5);
+      const b = await book(6);
+      const cancelled = await suspendResidentAccess(repo.residents[0], repo.residents[1].resident_id);
+      expect(cancelled).toBe(2);
+      for (const id of [a.booking_id, b.booking_id]) {
+        const after = await repo.findBookingById(id);
+        expect(after?.status).toBe('cancelled');
+        expect(after?.nuki_status).toBe('revoked');
+      }
+      expect(repo.audit.some((e) => e.action === 'RESIDENT_ACCESS_SUSPENDED')).toBe(true);
+    });
+
+    it('blocks resident photo uploads to cancelled bookings', async () => {
+      const b = await book(7);
+      await cancelBooking(repo.residents[1], b.booking_id);
+      await expect(
+        saveWizardPhoto({
+          actor: repo.residents[1],
+          bookingId: b.booking_id,
+          checkpointId: 'CHK-KITCHEN',
+          stage: 'before',
+          residentNote: '',
+          buffer: Buffer.from([0xff, 0xd8, 0xff, 0xd9]),
+          mimeType: 'image/jpeg',
+        })
+      ).rejects.toThrow(/לא ניתן להעלות/);
+    });
+
+    it('serialises parallel booking requests for the same slot (no double booking)', async () => {
+      const date = new Date(Date.now() + 8 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+      const candidate = {
+        date,
+        start_time: '10:00',
+        end_time: '12:00',
+        guests_count: 5,
+        event_title: 'Race',
+        accepted_rules: true,
+      };
+      const results = await Promise.all([
+        createBookingForResident(repo.residents[1], candidate),
+        createBookingForResident(repo.residents[0], candidate),
+        createBookingForResident(repo.residents[1], candidate),
+      ]);
+      expect(results.filter((r) => r.booking).length).toBe(1);
+    });
   });
 });

@@ -19,7 +19,12 @@ Current Vitest test files (`tests/`):
 - `tests/rules.test.ts` — 2h min, 24h max, rolling overnight bookings, cross-midnight overlap + 15m turnover buffer, monthly apartment quota + admin override, timezone UTC conversion, photo completion statuses, time range formatting.
 - `tests/booking-service.test.ts` — End-to-end service lifecycle: create booking → Nuki PIN issuance → Before wizard uploads → post-booking reminder cron → overdue alert cron → expired Nuki cleanup; plus scheduled `app_invite` flow and cancellation revocation.
 - `tests/nuki-pin.test.ts` — Nuki Keypad PIN constraints (6 digits, 1–9 only, never starts with `12`, deduplication, 20-char auth label cap).
-- `tests/otp.test.ts` — Stateless HMAC-SHA256 OTP generation, constant-time verification, wrong code rejection, expiration.
+- `tests/otp.test.ts` — Stateless HMAC-SHA256 OTP generation, signature-first decoding, constant-time verification, wrong code rejection, expiration.
+- `tests/login-flow.test.ts` — OTP abuse controls: per-identifier cooldown/hour/day (also for unknown identifiers), decoy tokens indistinguishable from real ones, per-IP limits, global daily cap, per-code attempt limit, resident lockout, single-use and superseded codes.
+- `tests/config.test.ts` — Fail-closed production config (`parseConfig`): rejects missing/weak/placeholder secrets, implicit `DEMO_MODE`, public demo without `ALLOW_PUBLIC_DEMO`, missing shared rate-limit store, `RATE_LIMITS_DISABLED`; dev fallbacks only outside production.
+- `tests/security.test.ts` — `MemoryRateLimitStore` TTL/caps, `consume`/`checkLimit`, distributed lock, image magic-byte detection (SVG/HTML rejected), PDF detection, HTML escaping in notifications.
+- `tests/helpers/in-memory-repo.ts` — Shared `InMemoryRepo` (`DataRepository` test double) used by service and login-flow tests.
+- `tests/booking-service.test.ts` also contains a **security guards** block: approve/reject only `pending`, approval overlap re-check, cancel state checks, photo upload window, `suspendResidentAccess`.
 - `tests/texts.test.ts` — Externalized text defaults, live override merging, placeholder interpolation.
 
 ---
@@ -32,13 +37,14 @@ npm run test:e2e
 
 ### How E2E Execution Works ([`playwright.config.ts`](../playwright.config.ts))
 1. **Deterministic Seed:** [`e2e/global-setup.ts`](../e2e/global-setup.ts) clears `.demo-data/` before the suite starts so every run begins from a clean, reproducible demo state.
-2. **Dedicated Server:** Playwright starts a dedicated Next.js server on `http://127.0.0.1:3100` with `DEMO_MODE=true` (isolated from any local `npm run dev` on port `3000`).
+2. **Dedicated Server:** Playwright starts a dedicated Next.js server on `http://127.0.0.1:3100` with `DEMO_MODE=true` and `RATE_LIMITS_DISABLED=true` (so repeated logins across specs don't hit OTP cooldowns; rate limits are covered by unit tests). It's isolated from any local `npm run dev` on port `3000`.
 3. **Browser Auto-Detection:** `playwright.config.ts` automatically uses a system Chromium/Chrome binary (`/usr/bin/google-chrome` or `/usr/bin/chromium`) if available, or `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH`, or Playwright's bundled Chromium (`npx playwright install chromium`).
 4. **Sequential Execution:** `workers: 1` avoids cross-test interference on the shared `.demo-data/store.json` file.
 
 ### E2E Test Specs (`e2e/`)
 - `e2e/resident-booking.spec.ts` — Unauthenticated home check (RTL + `2–24`), OTP login flow (`dana@oakwood.house`), Rules PDF iframe & `GET /api/rules-pdf` verification, checkbox gating, 2h–24h quick-pick duration chips (`24 שעות` overnight), Nuki PIN confirmation, next-day calendar continuation (`המשך מהיום הקודם`), overlap conflict rejection, `/bookings` card inspection, and booking cancellation.
 - `e2e/photo-wizard.spec.ts` — Full guided Before (`לפני`) photo upload across all required checkpoints (with resident note) → completion screen → After (`אחרי`) wizard verifying Before-photo reference image loads via `/api/photos/[photoId]` (zero Google Drive UI) → completing all After steps → verifying completion badges on `/bookings`.
+- `e2e/security.spec.ts` — Security headers, anonymous admin/cron access denied, OTP response leaks no destination, SVG and spoofed-JPEG uploads rejected, admin cookie can't call cron via GET, admin can't change own role, suspending a resident kills their existing session.
 - `e2e/admin-console.spec.ts` — Committee admin login (`admin@oakwood.house`), Nuki lock health bar, uploading a custom Rules PDF & verifying `GET /api/rules-pdf` serves the uploaded bytes, removing & restoring the PDF, live editing a UI string (`home.title`) in the **טקסטים** tab & verifying it updates `/` immediately, resetting texts to default, and updating/verifying duration settings.
 
 ---

@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
-import { getSessionFromRequest } from '@/lib/auth/session';
+import { getAuthContext, isErrorResponse, requireResident } from '@/lib/auth/guards';
+import { LIMITS, checkLimit, consume } from '@/lib/security/rate-limit';
+import { serverText } from '@/lib/i18n/server-texts';
 import { getRepository } from '@/lib/sheets/repository';
 import { createBookingForResident } from '@/lib/bookings/service';
 import { getBookingEndDate } from '@/lib/bookings/rules';
@@ -17,7 +19,10 @@ const createSchema = z.object({
 });
 
 export async function GET() {
-  const session = await getSessionFromRequest();
+  // Suspended/removed residents are treated as anonymous (no PINs, no personal bookings). SEC-02/08.
+  const auth = await getAuthContext();
+  const viewerId = auth?.resident.resident_id;
+  const isAdmin = Boolean(auth?.isAdmin);
   const repo = getRepository();
   const [settings, allBookings, checkpoints] = await Promise.all([
     repo.getSettings(),
@@ -28,8 +33,7 @@ export async function GET() {
   const calendar: PublicCalendarEvent[] = allBookings
     .filter((b) => b.status === 'confirmed' || b.status === 'pending')
     .map((b) => {
-      const isMine = Boolean(session && b.resident_id === session.resident_id);
-      const isAdmin = session?.role === 'admin';
+      const isMine = Boolean(viewerId && b.resident_id === viewerId);
       const showApt = isMine || isAdmin || settings.show_apartment_on_calendar;
       return {
         booking_id: b.booking_id,
@@ -52,9 +56,9 @@ export async function GET() {
       };
     });
 
-  const myBookings = session
+  const myBookings = viewerId
     ? allBookings
-        .filter((b) => b.resident_id === session.resident_id)
+        .filter((b) => b.resident_id === viewerId)
         .sort((a, b) => b.start_iso.localeCompare(a.start_iso))
     : [];
 
@@ -67,15 +71,18 @@ export async function GET() {
 }
 
 export async function POST(req: NextRequest) {
-  const session = await getSessionFromRequest();
-  if (!session) {
-    return NextResponse.json({ error: 'Please sign in to book the club room.' }, { status: 401 });
-  }
+  const auth = await requireResident('Please sign in to book the club room.');
+  if (isErrorResponse(auth)) return auth;
+  const resident = auth.resident;
 
-  const repo = getRepository();
-  const resident = await repo.findResidentById(session.resident_id);
-  if (!resident || resident.status !== 'active') {
-    return NextResponse.json({ error: 'Resident account is not active.' }, { status: 403 });
+  if (!auth.isAdmin) {
+    const churn = await checkLimit(`booking:create:${resident.resident_id}`, LIMITS.bookingCreateDay);
+    if (!churn.allowed) {
+      return NextResponse.json(
+        { error: await serverText('errors.tooManyBookings') },
+        { status: 429, headers: { 'Retry-After': String(churn.retryAfterSeconds) } }
+      );
+    }
   }
 
   try {
@@ -93,6 +100,9 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: result.error || 'Could not create booking' }, { status: 409 });
     }
 
+    if (!auth.isAdmin) {
+      await consume(`booking:create:${resident.resident_id}`, LIMITS.bookingCreateDay);
+    }
     return NextResponse.json({ ok: true, booking: result.booking }, { status: 201 });
   } catch (err) {
     console.error('[POST /api/bookings]', err);

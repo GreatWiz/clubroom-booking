@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
-import { getSessionFromRequest } from '@/lib/auth/session';
+import { isErrorResponse, requireAdmin } from '@/lib/auth/guards';
 import { getRepository } from '@/lib/sheets/repository';
 import { DEFAULT_TEXTS, mergeTexts } from '@/lib/i18n/texts';
 
@@ -19,10 +19,8 @@ export async function GET() {
 }
 
 export async function PUT(req: NextRequest) {
-  const session = await getSessionFromRequest();
-  if (!session || session.role !== 'admin') {
-    return NextResponse.json({ error: 'נדרשת הרשאת ועד הבית.' }, { status: 403 });
-  }
+  const auth = await requireAdmin('נדרשת הרשאת ועד הבית.');
+  if (isErrorResponse(auth)) return auth;
 
   const json = await req.json();
   const parsed = putSchema.safeParse(json);
@@ -43,7 +41,7 @@ export async function PUT(req: NextRequest) {
   await repo.saveTexts(diff);
   await repo.appendAudit({
     timestamp: new Date().toISOString(),
-    actor_id: session.resident_id,
+    actor_id: auth.resident.resident_id,
     action: 'TEXTS_UPDATED',
     booking_id: '',
     status: 'ok',
@@ -58,10 +56,8 @@ export async function PUT(req: NextRequest) {
 }
 
 export async function DELETE() {
-  const session = await getSessionFromRequest();
-  if (!session || session.role !== 'admin') {
-    return NextResponse.json({ error: 'נדרשת הרשאת ועד הבית.' }, { status: 403 });
-  }
+  const auth = await requireAdmin('נדרשת הרשאת ועד הבית.');
+  if (isErrorResponse(auth)) return auth;
 
   const repo = getRepository();
   await repo.saveTexts({});

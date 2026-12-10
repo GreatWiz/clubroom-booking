@@ -5,11 +5,16 @@ This document details every feature in the Club Room Booking System, its UX flow
 ---
 
 ## 1. Passwordless Resident & Admin Login
-- **Files:** [`src/app/login/page.tsx`](../src/app/login/page.tsx), [`src/lib/auth/otp.ts`](../src/lib/auth/otp.ts), [`src/lib/auth/session.ts`](../src/lib/auth/session.ts), `/api/auth/*`.
+- **Files:** [`src/app/login/page.tsx`](../src/app/login/page.tsx), [`src/lib/auth/otp.ts`](../src/lib/auth/otp.ts), [`src/lib/auth/session.ts`](../src/lib/auth/session.ts), [`src/lib/auth/login-flow.ts`](../src/lib/auth/login-flow.ts), [`src/lib/auth/guards.ts`](../src/lib/auth/guards.ts), `/api/auth/*`.
 - **Flow:**
   1. Resident enters their registered email or phone number (matched against `Residents` tab; only `status = active` allowed).
   2. Server generates a 6-digit OTP, emails it (or returns `demoCode` in `DEMO_MODE=true`), and returns a stateless HMAC-SHA256 `challengeToken` (10-minute TTL).
   3. Resident enters the 6-digit code → server verifies with constant-time comparison and sets a 30-day `HttpOnly` JWT cookie (`clubroom_session`).
+- **Abuse protection (see [`login-flow.ts`](../src/lib/auth/login-flow.ts)):**
+  - Unknown emails/phones get the same response as registered ones (decoy token that never verifies), so nobody can probe who lives in the building. The OTP subtitle therefore says "if registered".
+  - A resend button with a 60-second countdown; at most 1 code/minute, 5/hour, 10/day per email/phone, and 20/hour per network. A building-wide daily cap alerts admins once if hit.
+  - 5 attempts per code, then a new code is needed; 10 wrong codes/hour locks the account for 15 minutes. Codes are single-use and requesting a new code invalidates the previous one.
+  - Deactivating a resident in the sheet/console logs them out on their next request (sessions are re-validated against the sheet every request).
 - **Design Rationale:** Residents do not need a Google account or password, and committees control access solely by editing the `Residents` tab.
 
 ---

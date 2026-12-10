@@ -1,6 +1,6 @@
 # Security & Privacy Review — Club Room Booking
 
-_Reviewed revision: `86561c7` (main). Scope: `src/app/api/**`, `src/lib/{auth,bookings,storage,notifications,nuki,sheets,client}/**`, `src/lib/config.ts`, `next.config.ts`, `vercel.json`, static Pages build. Method: code review and live probing of a local demo server (`DEMO_MODE=true`, port 3200, stopped afterwards; `.demo-data/` restored from backup). No source, test or config files were changed._
+_Reviewed revision: `86561c7` (main). **Remediation status: see [§7](#7-remediation-status).** Scope: `src/app/api/**`, `src/lib/{auth,bookings,storage,notifications,nuki,sheets,client}/**`, `src/lib/config.ts`, `next.config.ts`, `vercel.json`, static Pages build. Method: code review and live probing of a local demo server (`DEMO_MODE=true`, port 3200, stopped afterwards; `.demo-data/` restored from backup). No source, test or config files were changed._
 
 ---
 
@@ -361,3 +361,54 @@ Compliance-only items (GDPR checklists, privacy policies, generic HTTPS advice) 
 | **8** | Polish: cron POST-only plus constant-time compare; HTML-escape email fields; CSV-safe serialisation; fix doc drift (8 MB vs 4 MB, `%PDF-` claim, single-instance mutex note). | SEC-14, SEC-16 | ~1–2 h |
 
 > After items 1–4, add the suggested Vitest/Playwright cases to CI (`.github/workflows/e2e.yml`) so these regressions cannot return silently.
+
+---
+
+## 6. Abuse limits (as implemented)
+
+All limits live in `LIMITS` in [`src/lib/security/rate-limit.ts`](../src/lib/security/rate-limit.ts). Keys are HMAC-hashed with `AUTH_SECRET`, so the store never holds phone numbers or emails. Production uses Upstash Redis (REST, free tier); dev/tests use an in-memory store (bounded to 10k keys). If Upstash is unreachable, the code falls back to per-instance memory rather than failing logins.
+
+| Action | Limit | Scope |
+| :--- | :--- | :--- |
+| Request login code | 1 / 60 s, 5 / hour, 10 / day | per email/phone (also unknown ones) |
+| Request login code | 10 / day | per resident |
+| Request login code | 20 / hour, 50 / day | per IP (raised because a building often shares one Wi-Fi IP) |
+| Request login code | `OTP_DAILY_GLOBAL_LIMIT` (default 80) / day | whole deployment; admins alerted once/day; callers still get a generic 200 |
+| Verify code | 5 attempts | per code (challenge `jti`) |
+| Verify code | 10 failures / hour → 15-minute lock | per resident |
+| Verify code | 30 failures / hour | per IP |
+| Upload photo | 30 / hour, 120 / day | per resident; non-admins only until 48 h after booking end |
+| Create booking | 5 / day | per resident (successful only) |
+| Cancel booking | 10 / day | per resident (successful only) |
+| `GET /api/rules-pdf` | 30 / minute + `public, max-age=300` CDN cache | per IP |
+
+---
+
+## 7. Remediation status
+
+_Implemented after the review (see `git log` for the "Security hardening" commit). Each fix has unit and/or E2E coverage: `tests/{config,login-flow,security,booking-service}.test.ts`, `e2e/security.spec.ts`._
+
+| Finding | Status | What changed |
+| :--- | :--- | :--- |
+| SEC-01 | ✅ Fixed | `parseConfig()` throws `ConfigError` at production runtime for missing/short/placeholder `AUTH_SECRET` (≥ 32) / `CRON_SECRET` (≥ 24); dev fallbacks only outside production; `.env.example` secrets blanked. **Operator: rotate `AUTH_SECRET` if the old default was ever deployed.** |
+| SEC-02 | ✅ Fixed | `requireResident()` / `requireAdmin()` / `getAuthContext()` re-read the resident row on every request; role and status come from the sheet, not the JWT. Admins can't change their own role/status. JWT pinned to `HS256`. (`sessions_valid_after` not needed: the per-request check already revokes.) |
+| SEC-03 | ✅ Fixed | Shared-store limits per identifier, per IP, per resident and global (§6); resend button with 60 s countdown; delivery via `after()`. |
+| SEC-04 | ✅ Fixed | Magic-byte detection (JPEG/PNG/WebP only), declared MIME ignored; media served with `nosniff` + sandbox CSP; unknown types forced to download. |
+| SEC-05 | ✅ Fixed | Per-challenge attempts, per-resident lockout, per-IP failures in the shared store; single-use `jti`; newer code supersedes older. |
+| SEC-06 | ✅ Fixed | Same response shape for unknown identifiers (decoy token), no `maskedDestination`, limits applied before the lookup, delivery off the response path. |
+| SEC-07 | ✅ Fixed | Production requires explicit `DEMO_MODE`; a public demo needs `ALLOW_PUBLIC_DEMO=true`; non-demo requires a spreadsheet, a real email provider and a shared rate-limit store; console email redacts codes outside demo. |
+| SEC-08 | ✅ Fixed | Deactivating a resident ends their sessions immediately and cancels their upcoming bookings + Nuki keys (`suspendResidentAccess`). |
+| SEC-09 | ⚠️ Partial | Reject only marks the key revoked if Nuki succeeded (otherwise `NUKI_REVOKE_FAILED` audit); retry revokes the previous auth first and only for confirmed, not-ended bookings. **Open:** fail on empty `authId`, `CR-` name prefix + cron reconciliation sweep, lazy keypad-PIN issuance ≤ 48 h before start. |
+| SEC-10 | ✅ Fixed | Booking critical section = in-process chain + Upstash distributed lock + fresh (uncached) read. |
+| SEC-11 | ⚠️ Partial | Rules PDF: in-memory cache by file id, ETag/304, CDN cache, per-IP limit. **Open:** global per-IP proxy limit for all anonymous `/api/*`. |
+| SEC-12 | ⚠️ Partial | Upload, create and cancel limits; upload window. **Open:** delete the replaced Drive file when a photo is retaken. |
+| SEC-13 | ✅ Fixed | HSTS, `nosniff`, `X-Frame-Options`, `Referrer-Policy`, `Permissions-Policy`, CSP (`frame-ancestors`, `object-src`, `base-uri`, `form-action`) on server deployments. |
+| SEC-14 | ✅ Fixed | `GET` = Bearer only (constant-time); `POST` = Bearer, or active admin + same-origin. |
+| SEC-15 | ✅ Fixed | Old unbounded maps removed; signature verified before any counting; memory store capped. |
+| SEC-16 | ⚠️ Partial | All user/admin-supplied values HTML-escaped in emails. **Open:** CSV/formula-safe export (prefixing values would corrupt RAW sheet data, so it belongs in an export step). |
+| SEC-17 | ✅ Fixed | Approve/reject only `pending`; approve re-checks overlap with confirmed bookings; cancel only `pending`/`confirmed`. |
+| SEC-18 | ✅ Fixed | Rules PDF upload requires the `%PDF-` header. |
+
+**Not done (deliberately):** CAPTCHA/Turnstile on login (limits above are sufficient for one building; revisit if abuse appears); shorter session lifetime (30 days kept for resident convenience; revocation works per request).
+
+**Self-hosting note:** per-IP limits trust `X-Real-IP` / `X-Forwarded-For`. On Vercel these are set by the platform; behind your own proxy, make it overwrite them or IP limits can be spoofed (identifier/resident limits still apply).

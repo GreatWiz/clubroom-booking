@@ -165,8 +165,8 @@ export class GoogleSheetsRepository implements DataRepository {
     return resident;
   }
 
-  async listBookings(): Promise<Booking[]> {
-    const cached = this.getCached<Booking[]>('bookings');
+  async listBookings(options?: { fresh?: boolean }): Promise<Booking[]> {
+    const cached = options?.fresh ? null : this.getCached<Booking[]>('bookings');
     if (cached) return cached;
     const rows = await this.readTab(SHEET_TABS.BOOKINGS);
     const list = rows.filter((r) => r[0]).map(rowToBooking);

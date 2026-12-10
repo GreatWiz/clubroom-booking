@@ -5,7 +5,19 @@ import { sendWhatsAppMessage } from '@/lib/notifications/whatsapp';
 import { formatBookingTimeRange } from '@/lib/bookings/rules';
 import type { Booking, BuildingSettings, Resident } from '@/lib/types';
 
-function wrapHtml(title: string, bodyHtml: string, buildingName: string): string {
+/** Escapes values interpolated into HTML emails (names, apartments, notes, settings — SEC-16). */
+export function escapeHtml(value: unknown): string {
+  return String(value ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function wrapHtml(rawTitle: string, bodyHtml: string, rawBuildingName: string): string {
+  const title = escapeHtml(rawTitle);
+  const buildingName = escapeHtml(rawBuildingName);
   return `<!doctype html>
 <html lang="he" dir="rtl">
   <body dir="rtl" style="margin:0;padding:24px;background:#F7F5F0;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Arial,sans-serif;color:#1C211E;text-align:right;">
@@ -29,7 +41,7 @@ export async function sendLoginOtpNotification(
   const text = `שלום ${resident.full_name},\n\nקוד האימות שלך לכניסה למערכת הוא: ${code}\nהקוד תקף ל-10 דקות.\n\nאם לא ביקשת קוד זה, ניתן להתעלם מהודעה זו.`;
   const html = wrapHtml(
     'קוד האימות שלך להתחברות',
-    `<p>שלום ${resident.full_name},</p>
+    `<p>שלום ${escapeHtml(resident.full_name)},</p>
      <p>יש להזין את קוד 6 הספרות הבא כדי להתחבר למערכת הזמנת מועדון הדיירים:</p>
      <div dir="ltr" style="font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:32px;font-weight:700;letter-spacing:0.25em;background:#F3F0E8;padding:16px 20px;border-radius:10px;text-align:center;color:#1E4D3B;margin:16px 0;">${code}</div>
      <p style="font-size:13px;color:#6E756F;">הקוד תקף למשך 10 דקות.</p>`,
@@ -98,8 +110,8 @@ export async function sendBookingConfirmedNotification(
 
   const html = wrapHtml(
     'ההזמנה שלך למועדון הדיירים אושרה',
-    `<p>שלום ${resident.full_name},</p>
-     <p><strong dir="ltr">${booking.date}</strong> · <strong dir="ltr">${timeRange}</strong> (דירה ${booking.apartment})</p>
+    `<p>שלום ${escapeHtml(resident.full_name)},</p>
+     <p><strong dir="ltr">${booking.date}</strong> · <strong dir="ltr">${timeRange}</strong> (דירה ${escapeHtml(booking.apartment)})</p>
      ${accessHtml}
      <p style="margin-top:18px;">עם ההגעה למועדון, אנא מלאו את <strong>אשף צילומי הכניסה (לפני)</strong>:</p>
      <p><a href="${beforeWizardUrl}" style="display:inline-block;background:#1E4D3B;color:#FFFFFF;text-decoration:none;padding:11px 18px;border-radius:9px;font-weight:600;">פתיחת אשף צילומי כניסה</a></p>
@@ -138,7 +150,7 @@ export async function sendBookingPendingNotification(
   const text = `שלום ${resident.full_name},\n\nבקשתך להזמנת מועדון הדיירים בתאריך ${booking.date} (${timeRange}) התקבלה וממתינה לאישור ועד הבית.`;
   const html = wrapHtml(
     'בקשת ההזמנה התקבלה',
-    `<p>שלום ${resident.full_name},</p>
+    `<p>שלום ${escapeHtml(resident.full_name)},</p>
      <p>בקשתך לתאריך <strong dir="ltr">${booking.date}</strong> (<span dir="ltr">${timeRange}</span>) ממתינה לאישור ועד הבית. מיד עם האישור יישלחו אליך האישור וקוד הכניסה הזמני.</p>`,
     settings.building_name
   );
@@ -167,7 +179,7 @@ export async function sendPostBookingReminderNotification(
 
   const html = wrapHtml(
     'מקווים שנהניתם — תזכורת קצרה לפני היציאה',
-    `<p>שלום ${resident.full_name},</p>
+    `<p>שלום ${escapeHtml(resident.full_name)},</p>
      <p>השימוש במועדון הדיירים בתאריך <strong dir="ltr">${booking.date} (${timeRange})</strong> עומד להסתיים.</p>
      <p>אנא הקדישו 60 שניות להשלמת <strong>אשף צילומי היציאה (אחרי)</strong> — בכל שלב תראו את הצילום שצילמתם בכניסה:</p>
      <p><a href="${afterWizardUrl}" style="display:inline-block;background:#C86D3B;color:#FFFFFF;text-decoration:none;padding:12px 20px;border-radius:9px;font-weight:600;">התחלת אשף צילומי יציאה</a></p>
@@ -194,9 +206,9 @@ export async function sendBookingCancelledNotification(
   const text = `שלום ${resident.full_name},\n\nהזמנתך למועדון הדיירים בתאריך ${booking.date} (${timeRange}) בוטלה והקוד הזמני לדלת בוטל.${reason ? `\nהערה: ${reason}` : ''}`;
   const html = wrapHtml(
     'ההזמנה בוטלה',
-    `<p>שלום ${resident.full_name},</p>
+    `<p>שלום ${escapeHtml(resident.full_name)},</p>
      <p>הזמנתך לתאריך <strong dir="ltr">${booking.date} (${timeRange})</strong> בוטלה, וכל קוד כניסה זמני שהונפק בוטל מהמנעול.</p>
-     ${reason ? `<p><strong>הערה:</strong> ${reason}</p>` : ''}`,
+     ${reason ? `<p><strong>הערה:</strong> ${escapeHtml(reason)}</p>` : ''}`,
     settings.building_name
   );
   await sendEmail({ to: resident.email, subject, text, html });
@@ -213,7 +225,7 @@ export async function sendAdminAlertNotification(
   details: string,
   settings: BuildingSettings
 ): Promise<void> {
-  const html = wrapHtml(subject, `<p>${details.replace(/\n/g, '<br/>')}</p>`, settings.building_name);
+  const html = wrapHtml(subject, `<p>${escapeHtml(details).replace(/\n/g, '<br/>')}</p>`, settings.building_name);
   await Promise.all(
     admins
       .filter((a) => a.email && a.status === 'active')

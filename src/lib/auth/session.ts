@@ -34,7 +34,7 @@ export async function signSessionToken(resident: Resident): Promise<string> {
 
 export async function verifySessionToken(token: string): Promise<SessionPayload | null> {
   try {
-    const { payload } = await jwtVerify(token, getSecretKey());
+    const { payload } = await jwtVerify(token, getSecretKey(), { algorithms: ['HS256'] });
     if (typeof payload.resident_id !== 'string' || typeof payload.role !== 'string') {
       return null;
     }

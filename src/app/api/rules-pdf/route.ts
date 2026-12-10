@@ -1,13 +1,35 @@
 import fs from 'fs';
 import path from 'path';
 import { NextRequest, NextResponse } from 'next/server';
-import { getSessionFromRequest } from '@/lib/auth/session';
+import { isErrorResponse, requireAdmin } from '@/lib/auth/guards';
 import { getRepository } from '@/lib/sheets/repository';
 import { getPhotoStorage } from '@/lib/storage/adapter';
+import { isPdfBuffer } from '@/lib/security/file-types';
+import { LIMITS, consume, getClientIp, hashKey } from '@/lib/security/rate-limit';
+import { serverText } from '@/lib/i18n/server-texts';
 
 const MAX_PDF_BYTES = 5 * 1024 * 1024; // 5 MB
 
-export async function GET() {
+// Per-instance cache of the current rules PDF (keyed by Drive file id) so anonymous traffic
+// doesn't trigger 2 Drive API calls + up to 5 MB download per request (SEC-11).
+let pdfCache: { fileId: string; buffer: Buffer } | null = null;
+
+const PDF_HEADERS: Record<string, string> = {
+  'Content-Type': 'application/pdf',
+  'Content-Disposition': 'inline; filename="clubroom-rules.pdf"',
+  'X-Content-Type-Options': 'nosniff',
+};
+
+export async function GET(req: NextRequest) {
+  const ip = getClientIp(req.headers);
+  const limited = await consume(`rulespdf:ip:${hashKey(ip)}`, LIMITS.rulesPdfIpMinute);
+  if (!limited.allowed) {
+    return NextResponse.json(
+      { error: await serverText('errors.rateLimited') },
+      { status: 429, headers: { 'Retry-After': String(limited.retryAfterSeconds) } }
+    );
+  }
+
   const repo = getRepository();
   const settings = await repo.getSettings();
 
@@ -16,14 +38,26 @@ export async function GET() {
   }
 
   if (settings.rules_pdf_file_id) {
-    const stored = await getPhotoStorage().readPhoto(settings.rules_pdf_file_id);
-    if (stored) {
-      return new NextResponse(new Uint8Array(stored.buffer), {
+    const etag = `"${settings.rules_pdf_file_id}"`;
+    if (req.headers.get('if-none-match') === etag) {
+      return new NextResponse(null, { status: 304, headers: { ETag: etag } });
+    }
+    let buffer = pdfCache?.fileId === settings.rules_pdf_file_id ? pdfCache.buffer : null;
+    if (!buffer) {
+      const stored = await getPhotoStorage().readPhoto(settings.rules_pdf_file_id);
+      if (stored) {
+        buffer = stored.buffer;
+        pdfCache = { fileId: settings.rules_pdf_file_id, buffer };
+      }
+    }
+    if (buffer) {
+      return new NextResponse(new Uint8Array(buffer), {
         status: 200,
         headers: {
-          'Content-Type': 'application/pdf',
-          'Content-Disposition': 'inline; filename="clubroom-rules.pdf"',
-          'Cache-Control': 'private, max-age=300',
+          ...PDF_HEADERS,
+          ETag: etag,
+          // Public content: let browsers and the CDN absorb repeat downloads.
+          'Cache-Control': 'public, max-age=300, s-maxage=600',
         },
       });
     }
@@ -36,8 +70,7 @@ export async function GET() {
     return new NextResponse(new Uint8Array(buf), {
       status: 200,
       headers: {
-        'Content-Type': 'application/pdf',
-        'Content-Disposition': 'inline; filename="clubroom-rules.pdf"',
+        ...PDF_HEADERS,
         'Cache-Control': 'public, max-age=300',
       },
     });
@@ -47,10 +80,8 @@ export async function GET() {
 }
 
 export async function POST(req: NextRequest) {
-  const session = await getSessionFromRequest();
-  if (!session || session.role !== 'admin') {
-    return NextResponse.json({ error: 'נדרשת הרשאת ועד הבית.' }, { status: 403 });
-  }
+  const auth = await requireAdmin('נדרשת הרשאת ועד הבית.');
+  if (isErrorResponse(auth)) return auth;
 
   try {
     const formData = await req.formData();
@@ -64,10 +95,13 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: 'יש להעלות קובץ PDF בלבד.' }, { status: 400 });
     }
     if (file.size > MAX_PDF_BYTES) {
-      return NextResponse.json({ error: 'גודל הקובץ חורג מ-5MB.' }, { status: 413 });
+      return NextResponse.json({ error: await serverText('errors.pdfTooLarge') }, { status: 413 });
     }
 
     const buffer = Buffer.from(await file.arrayBuffer());
+    if (!isPdfBuffer(buffer)) {
+      return NextResponse.json({ error: await serverText('errors.invalidPdf') }, { status: 400 });
+    }
     const stored = await getPhotoStorage().savePhoto({
       bookingId: 'RULES',
       apartment: 'ADMIN',
@@ -86,7 +120,7 @@ export async function POST(req: NextRequest) {
 
     await repo.appendAudit({
       timestamp: new Date().toISOString(),
-      actor_id: session.resident_id,
+      actor_id: auth.resident.resident_id,
       action: 'RULES_PDF_UPLOADED',
       booking_id: '',
       status: 'ok',
@@ -101,10 +135,8 @@ export async function POST(req: NextRequest) {
 }
 
 export async function DELETE() {
-  const session = await getSessionFromRequest();
-  if (!session || session.role !== 'admin') {
-    return NextResponse.json({ error: 'נדרשת הרשאת ועד הבית.' }, { status: 403 });
-  }
+  const auth = await requireAdmin('נדרשת הרשאת ועד הבית.');
+  if (isErrorResponse(auth)) return auth;
 
   const repo = getRepository();
   const updated = await repo.updateSettings({

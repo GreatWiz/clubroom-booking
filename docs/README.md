@@ -12,7 +12,7 @@ Welcome! This `docs/` directory is the canonical reference for developers and AI
 | [API_REFERENCE.md](./API_REFERENCE.md) | Complete HTTP contract for all 15 API routes under `src/app/api/**` and static GitHub Pages demo parity requirements. |
 | [DEPLOYMENT.md](./DEPLOYMENT.md) | Step-by-step deployment instructions for Local Demo, GitHub Pages, Vercel Hobby (\$0/month), Google Cloud/Sheets/Drive, Nuki Smart Lock, Email, Cron, and Self-Hosted/Docker. |
 | [TESTING.md](./TESTING.md) | Unit & service tests (Vitest) and full-stack browser E2E tests (Playwright), including isolation rules and CI execution. |
-| [SECURITY_REVIEW.md](./SECURITY_REVIEW.md) | Security & privacy review: concrete user-impacting findings (OTP spam, enumeration, brute force, DoS, authz, Nuki PINs) with evidence, fixes, and a prioritized plan. |
+| [SECURITY_REVIEW.md](./SECURITY_REVIEW.md) | Security & privacy review: concrete user-impacting findings (OTP spam, enumeration, brute force, DoS, authz, Nuki PINs) with evidence, fixes, a prioritized plan, implemented abuse limits (§6) and remediation status (§7). |
 | [SETUP_GUIDE.md](./SETUP_GUIDE.md) | Concise quick-start checklist (links into [DEPLOYMENT.md](./DEPLOYMENT.md) for full details). |
 
 ---

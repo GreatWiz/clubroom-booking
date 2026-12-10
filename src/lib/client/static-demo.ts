@@ -290,7 +290,8 @@ export async function handleStaticDemoApi(path: string, init?: RequestInit): Pro
       ok: true,
       challengeToken: token,
       channel: 'email',
-      maskedDestination: match.email.replace(/(^.).+(@.+)/, '$1***$2'),
+      // Mirrors the server: no masked email (enumeration-safe) and a 60 s resend cooldown.
+      resendAfterSeconds: 60,
       demoCode: code,
     });
   }

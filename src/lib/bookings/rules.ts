@@ -328,6 +328,30 @@ export function validateBookingCandidate(
   return { valid: true, startIso, endIso, normalizedEndTime, resolvedEndDate };
 }
 
+/**
+ * Returns the first other active (pending/confirmed) booking that overlaps `target`
+ * including buffers, or null. Used to re-check before approving a request (SEC-17).
+ */
+export function findOverlappingBooking(
+  target: Pick<Booking, 'booking_id' | 'start_iso' | 'end_iso'>,
+  existingBookings: Booking[],
+  settings: Pick<BuildingSettings, 'buffer_before_minutes' | 'buffer_after_minutes'>,
+  statuses: ReadonlyArray<Booking['status']> = ['pending', 'confirmed']
+): Booking | null {
+  const startMs = new Date(target.start_iso).getTime();
+  const endMs = new Date(target.end_iso).getTime();
+  const bufferBeforeMs = settings.buffer_before_minutes * 60_000;
+  const bufferAfterMs = settings.buffer_after_minutes * 60_000;
+  for (const existing of existingBookings) {
+    if (existing.booking_id === target.booking_id) continue;
+    if (!statuses.includes(existing.status)) continue;
+    const exStart = new Date(existing.start_iso).getTime();
+    const exEnd = new Date(existing.end_iso).getTime();
+    if (startMs - bufferBeforeMs < exEnd && endMs + bufferAfterMs > exStart) return existing;
+  }
+  return null;
+}
+
 export function getCheckpointsForStage(
   checkpoints: PhotoCheckpoint[],
   stage: PhotoStage

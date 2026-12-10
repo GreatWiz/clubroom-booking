@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
-import { getSessionFromRequest } from '@/lib/auth/session';
+import { isErrorResponse, requireAdmin } from '@/lib/auth/guards';
 import { getRepository } from '@/lib/sheets/repository';
 
 const checkpointSchema = z.object({
@@ -25,10 +25,8 @@ export async function GET() {
 }
 
 export async function PUT(req: NextRequest) {
-  const session = await getSessionFromRequest();
-  if (!session || session.role !== 'admin') {
-    return NextResponse.json({ error: 'Admin access required' }, { status: 403 });
-  }
+  const auth = await requireAdmin('Admin access required');
+  if (isErrorResponse(auth)) return auth;
 
   const json = await req.json();
   const parsed = putSchema.safeParse(json);
@@ -43,7 +41,7 @@ export async function PUT(req: NextRequest) {
   const saved = await repo.saveCheckpoints(parsed.data.checkpoints);
   await repo.appendAudit({
     timestamp: new Date().toISOString(),
-    actor_id: session.resident_id,
+    actor_id: auth.resident.resident_id,
     action: 'CHECKPOINTS_UPDATED',
     booking_id: '',
     status: 'ok',

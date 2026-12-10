@@ -1,17 +1,19 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
-import { verifyOtpChallenge } from '@/lib/auth/otp';
+import { verifyLoginCode } from '@/lib/auth/login-flow';
 import { buildSessionCookie, signSessionToken } from '@/lib/auth/session';
 import { getRepository } from '@/lib/sheets/repository';
+import { getClientIp } from '@/lib/security/rate-limit';
+import { formatText, mergeTexts } from '@/lib/i18n/texts';
 
 const bodySchema = z.object({
-  challengeToken: z.string().min(10),
+  challengeToken: z.string().min(10).max(2000),
   code: z.string().regex(/^\d{6}$/, 'Enter the 6-digit code'),
 });
 
 export async function POST(req: NextRequest) {
   try {
-    const json = await req.json();
+    const json = await req.json().catch(() => null);
     const parsed = bodySchema.safeParse(json);
     if (!parsed.success) {
       return NextResponse.json(
@@ -20,21 +22,24 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const verification = verifyOtpChallenge(parsed.data.challengeToken, parsed.data.code);
-    if (!verification.valid || !verification.residentId) {
-      const msg =
-        verification.reason === 'expired'
-          ? 'This verification code has expired. Please request a new one.'
-          : verification.reason === 'rate_limited'
-            ? 'Too many incorrect attempts. Please request a new code.'
-            : 'Invalid verification code. Please check and try again.';
-      return NextResponse.json({ error: msg }, { status: 401 });
+    const verification = await verifyLoginCode({
+      challengeToken: parsed.data.challengeToken,
+      code: parsed.data.code,
+      ip: getClientIp(req.headers),
+    });
+    if (!verification.ok) {
+      return NextResponse.json(
+        { error: verification.error },
+        { status: verification.status, headers: { 'Cache-Control': 'no-store' } }
+      );
     }
 
     const repo = getRepository();
     const resident = await repo.findResidentById(verification.residentId);
     if (!resident || resident.status !== 'active') {
-      return NextResponse.json({ error: 'Resident account is not active.' }, { status: 403 });
+      // Same response as a wrong code: never reveal account state.
+      const texts = mergeTexts(await repo.getTexts().catch(() => ({})));
+      return NextResponse.json({ error: formatText(texts, 'login.invalidCode') }, { status: 401 });
     }
 
     const token = await signSessionToken(resident);
@@ -51,6 +56,7 @@ export async function POST(req: NextRequest) {
       // Also returned for future Capacitor native app Bearer storage
       token,
     });
+    response.headers.set('Cache-Control', 'no-store');
     response.cookies.set(buildSessionCookie(token));
     return response;
   } catch (err) {

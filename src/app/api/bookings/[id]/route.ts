@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
-import { getSessionFromRequest } from '@/lib/auth/session';
+import { isErrorResponse, requireAdmin, requireResident } from '@/lib/auth/guards';
+import { LIMITS, checkLimit, consume } from '@/lib/security/rate-limit';
+import { serverText } from '@/lib/i18n/server-texts';
 import { getRepository } from '@/lib/sheets/repository';
 import { approveOrRejectBooking, cancelBooking } from '@/lib/bookings/service';
 
@@ -13,10 +15,8 @@ export async function GET(
   _req: NextRequest,
   context: { params: Promise<{ id: string }> }
 ) {
-  const session = await getSessionFromRequest();
-  if (!session) {
-    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
-  }
+  const auth = await requireResident();
+  if (isErrorResponse(auth)) return auth;
 
   const { id } = await context.params;
   const repo = getRepository();
@@ -24,7 +24,7 @@ export async function GET(
   if (!booking) {
     return NextResponse.json({ error: 'Booking not found' }, { status: 404 });
   }
-  if (session.role !== 'admin' && booking.resident_id !== session.resident_id) {
+  if (!auth.isAdmin && booking.resident_id !== auth.resident.resident_id) {
     return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
   }
 
@@ -46,15 +46,11 @@ export async function PATCH(
   req: NextRequest,
   context: { params: Promise<{ id: string }> }
 ) {
-  const session = await getSessionFromRequest();
-  if (!session || session.role !== 'admin') {
-    return NextResponse.json({ error: 'Admin access required' }, { status: 403 });
-  }
+  const auth = await requireAdmin();
+  if (isErrorResponse(auth)) return auth;
+  const admin = auth.resident;
 
   const { id } = await context.params;
-  const repo = getRepository();
-  const admin = await repo.findResidentById(session.resident_id);
-  if (!admin) return NextResponse.json({ error: 'Admin not found' }, { status: 403 });
 
   const json = await req.json();
   const parsed = patchSchema.safeParse(json);
@@ -71,7 +67,10 @@ export async function PATCH(
     );
     return NextResponse.json({ ok: true, booking: updated });
   } catch (err) {
-    return NextResponse.json({ error: String(err) }, { status: 400 });
+    return NextResponse.json(
+      { error: err instanceof Error ? err.message : String(err) },
+      { status: 400 }
+    );
   }
 }
 
@@ -79,18 +78,27 @@ export async function DELETE(
   _req: NextRequest,
   context: { params: Promise<{ id: string }> }
 ) {
-  const session = await getSessionFromRequest();
-  if (!session) {
-    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
-  }
+  const auth = await requireResident();
+  if (isErrorResponse(auth)) return auth;
+  const actor = auth.resident;
 
   const { id } = await context.params;
-  const repo = getRepository();
-  const actor = await repo.findResidentById(session.resident_id);
-  if (!actor) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+
+  if (!auth.isAdmin) {
+    const churn = await checkLimit(`booking:cancel:${actor.resident_id}`, LIMITS.bookingCancelDay);
+    if (!churn.allowed) {
+      return NextResponse.json(
+        { error: await serverText('errors.tooManyCancels') },
+        { status: 429, headers: { 'Retry-After': String(churn.retryAfterSeconds) } }
+      );
+    }
+  }
 
   try {
     const updated = await cancelBooking(actor, id);
+    if (!auth.isAdmin) {
+      await consume(`booking:cancel:${actor.resident_id}`, LIMITS.bookingCancelDay);
+    }
     return NextResponse.json({ ok: true, booking: updated });
   } catch (err) {
     const message = err instanceof Error ? err.message : 'Unable to cancel booking';

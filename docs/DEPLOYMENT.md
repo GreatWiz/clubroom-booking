@@ -15,9 +15,14 @@ Copy [`.env.example`](../.env.example) to `.env.local` for local runs. In produc
 | Variable | Required in Prod? | Description |
 | :--- | :--- | :--- |
 | `NEXT_PUBLIC_APP_URL` | Yes | Public HTTPS origin (e.g., `https://clubroom.yourbuilding.com`), used for email deep links |
-| `AUTH_SECRET` | Yes | ≥ 32-char random secret (`openssl rand -base64 32`) signing OTP tokens and JWT session cookies |
-| `CRON_SECRET` | Yes | Random secret (`openssl rand -hex 24`) protecting `/api/cron/sync` |
-| `DEMO_MODE` | Yes | `false` in production; `true` for local sandbox |
+| `AUTH_SECRET` | **Yes (enforced)** | ≥ 32-char random secret (`openssl rand -base64 32`) signing OTP tokens and JWT session cookies. The server **refuses to start** in production if missing, short, or a placeholder. Rotating it logs everyone out. |
+| `CRON_SECRET` | **Yes (enforced)** | ≥ 24-char random secret (`openssl rand -hex 24`) protecting `GET /api/cron/sync` (Bearer only) |
+| `DEMO_MODE` | **Yes (must be explicit)** | `false` in production; `true` for local sandbox. Production refuses to start if unset. |
+| `ALLOW_PUBLIC_DEMO` | Only if `DEMO_MODE=true` in prod | Must be `true` to knowingly run a public demo deployment (demo codes are shown on screen) |
+| `UPSTASH_REDIS_REST_URL`, `UPSTASH_REDIS_REST_TOKEN` | **Yes (non-demo prod)** | Shared rate-limit / lock store (free Upstash Redis). `KV_REST_API_URL` / `KV_REST_API_TOKEN` (Vercel Marketplace names) are accepted too. |
+| `RATE_LIMIT_STORE` | Optional | Set `memory` to knowingly use per-instance in-memory limits (single-server self-hosting only) |
+| `OTP_DAILY_GLOBAL_LIMIT` | Optional | Building-wide cap on login codes per day (default `80`); when hit, admins get one alert email |
+| `RATE_LIMITS_DISABLED` | Never in prod | Test-only switch (used by Playwright). Production refuses to start with it set. |
 | `GOOGLE_SERVICE_ACCOUNT_EMAIL` | Yes | Service Account email with **Editor** access to the Sheet & private Drive folder |
 | `GOOGLE_PRIVATE_KEY` | Yes | Service Account private key (keep `\n` escaped in env vars) |
 | `GOOGLE_SPREADSHEET_ID` | Yes | Spreadsheet ID from `https://docs.google.com/spreadsheets/d/<ID>/edit` |
@@ -113,9 +118,10 @@ npx serve out
 
 ### Step 4: Deploy to Vercel
 1. Import the GitHub repository in [Vercel](https://vercel.com/new) (Framework Preset: **Next.js** — auto-detected).
-2. Add all production environment variables from the table above (with `DEMO_MODE=false` and `NEXT_PUBLIC_APP_URL=https://<your-domain>`).
+2. Add a free shared rate-limit store: Vercel project → **Storage → Marketplace → Upstash (Redis)** → Free plan → connect to the project. This injects `KV_REST_API_URL` / `KV_REST_API_TOKEN` automatically (or create a DB at [upstash.com](https://upstash.com) and set `UPSTASH_REDIS_REST_URL` / `UPSTASH_REDIS_REST_TOKEN`). Without it, OTP/SMS anti-spam limits would be per-serverless-instance and trivially bypassed, so production refuses to start.
+3. Add all production environment variables from the table above (with `DEMO_MODE=false` and `NEXT_PUBLIC_APP_URL=https://<your-domain>`). Generate fresh secrets — **if an earlier deployment ran with the old default `AUTH_SECRET`, rotate it now** (anyone could have forged sessions).
    - **Tip for `GOOGLE_PRIVATE_KEY`:** Paste the entire key including `-----BEGIN PRIVATE KEY-----` and `-----END PRIVATE KEY-----`. The loader automatically converts literal `\n` sequences to newlines.
-3. Click **Deploy**.
+4. Click **Deploy**. If a required secret is missing or weak, the function logs list every problem (`ConfigError`) — fix and redeploy.
 
 ### Step 5: Automated Cron (`/api/cron/sync`)
 [`vercel.json`](../vercel.json) defines a cron schedule (`*/15 * * * *`) calling `/api/cron/sync`.
@@ -149,11 +155,12 @@ git clone https://github.com/GreatWiz/clubroom-booking.git
 cd clubroom-booking
 npm ci
 # Configure .env.local with DEMO_MODE=false and all production keys
+# Single server: RATE_LIMIT_STORE=memory is acceptable; multiple instances need UPSTASH_*
 npm run build
 PORT=3000 npm run start
 ```
 
-Put Nginx or Caddy in front with HTTPS (required for `Secure` session cookies and PWA installation), and add a system `crontab` entry running every 15 minutes:
+Put Nginx or Caddy in front with HTTPS (required for `Secure` session cookies and PWA installation). The proxy **must overwrite** `X-Real-IP` / `X-Forwarded-For` with the real client address (e.g. Nginx `proxy_set_header X-Real-IP $remote_addr;`), otherwise per-IP rate limits can be spoofed. Then add a system `crontab` entry running every 15 minutes:
 
 ```cron
 */15 * * * * curl -fsS -H "Authorization: Bearer YOUR_CRON_SECRET" https://clubroom.yourbuilding.com/api/cron/sync >/dev/null 2>&1
@@ -169,4 +176,6 @@ Put Nginx or Caddy in front with HTTPS (required for `Secure` session cookies an
 | `error:1E08010C:DECODER routines::unsupported` on Google auth | `GOOGLE_PRIVATE_KEY` lost its `\n` separators or quotes. Re-paste raw key with `\n` intact. |
 | Session doesn't stick after login on self-hosted HTTP | `buildSessionCookie()` sets `secure: true` when `NODE_ENV=production`. Always serve production over HTTPS (or `http://localhost`). |
 | Nuki key shows `נכשל` (`failed`) | Check lock Wi-Fi/Bridge connectivity and `NUKI_API_TOKEN` scopes (`Manage Smart Lock Authorizations`). Retry from `/admin`. |
-| Residents see old Rules PDF after upload | Upload sets a fresh `rules_pdf_file_id` and `/api/rules-pdf` sends `Cache-Control: no-store`; refresh the page. |
+| Residents see old Rules PDF after upload | `/api/rules-pdf` is cached for up to 5 minutes (`max-age=300`, ETag per file id) to absorb abuse; a new upload changes the file id, so it appears within 5 minutes or on hard refresh. |
+| Server fails to start with `ConfigError` | Production requires strong `AUTH_SECRET`/`CRON_SECRET`, explicit `DEMO_MODE`, and a shared rate-limit store. The error lists each missing item. |
+| Residents report "too many codes" / 429 | Login codes are limited to 1/min, 5/hour, 10/day per email/phone and 20/hour per network. Wait for the countdown, or check `OTP_DAILY_GLOBAL_LIMIT` if admins got a cap alert. |

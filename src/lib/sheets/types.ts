@@ -16,7 +16,8 @@ export interface DataRepository {
   findResidentByIdentifier(identifier: string): Promise<Resident | null>;
   upsertResident(resident: Resident): Promise<Resident>;
 
-  listBookings(): Promise<Booking[]>;
+  /** `fresh: true` bypasses any per-instance cache (used inside the booking critical section). */
+  listBookings(options?: { fresh?: boolean }): Promise<Booking[]>;
   findBookingById(bookingId: string): Promise<Booking | null>;
   createBooking(booking: Booking): Promise<Booking>;
   updateBooking(bookingId: string, patch: Partial<Booking>): Promise<Booking>;

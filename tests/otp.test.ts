@@ -1,19 +1,14 @@
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect } from 'vitest';
 import {
-  checkOtpRequestRateLimit,
   createOtpChallenge,
+  decodeOtpChallenge,
   normalizeIdentifier,
-  resetOtpRateLimits,
   verifyOtpChallenge,
 } from '@/lib/auth/otp';
 
 const SECRET = 'test-secret-key-with-at-least-32-characters-001';
 
 describe('Stateless HMAC OTP authentication', () => {
-  beforeEach(() => {
-    resetOtpRateLimits();
-  });
-
   it('normalizes emails and phone numbers consistently', () => {
     expect(normalizeIdentifier('  Dana@Oakwood.HOUSE ')).toEqual({
       kind: 'email',
@@ -54,13 +49,21 @@ describe('Stateless HMAC OTP authentication', () => {
     const ok = verifyOtpChallenge(challenge.challengeToken, challenge.code, SECRET, now + 2000);
     expect(ok.valid).toBe(true);
     expect(ok.residentId).toBe('RES-001');
+    expect(ok.jti).toBe(challenge.jti);
   });
 
-  it('enforces request rate limiting per identifier', () => {
-    const now = 1_700_000_000_000;
-    for (let i = 0; i < 5; i++) {
-      expect(checkOtpRequestRateLimit('dana@oakwood.house', now + i * 1000)).toBe(true);
-    }
-    expect(checkOtpRequestRateLimit('dana@oakwood.house', now + 6000)).toBe(false);
+  it('gives every challenge a unique random jti and never embeds the plain code', () => {
+    const a = createOtpChallenge('RES-001', SECRET);
+    const b = createOtpChallenge('RES-001', SECRET);
+    expect(a.jti).not.toBe(b.jti);
+    const body = Buffer.from(a.challengeToken.split('.')[0], 'base64url').toString('utf8');
+    expect(body).not.toContain(a.code);
+  });
+
+  it('rejects tokens signed with a different secret (forged challenges)', () => {
+    const forged = createOtpChallenge('RES-ADMIN', 'attacker-secret-attacker-secret-0000');
+    const res = decodeOtpChallenge(forged.challengeToken, SECRET);
+    expect(res.ok).toBe(false);
+    if (!res.ok) expect(res.reason).toBe('invalid_signature');
   });
 });

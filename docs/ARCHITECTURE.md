@@ -13,7 +13,7 @@ flowchart TB
     subgraph NextServer["Next.js Server / Vercel Functions"]
         API["API Routes (/api/**)"]
         Auth["Auth Layer (HMAC-SHA256 OTP + HS256 JWT Cookie)"]
-        BookingSvc["Booking Service + In-Process Mutex (src/lib/bookings/service.ts)"]
+        BookingSvc["Booking Service + Distributed Lock (src/lib/bookings/service.ts)"]
         Rules["Pure Validation & Time Helpers (src/lib/bookings/rules.ts)"]
         Cron["Scheduled Sync (/api/cron/sync)"]
     end
@@ -73,17 +73,29 @@ Every external dependency sits behind an interface with a live and demo/mock imp
 
 ### 2. Concurrency & Double-Booking Prevention
 - Google Sheets does not offer row-level SQL transactions.
-- [`createBookingForResident()`](../src/lib/bookings/service.ts) wraps the `read existing bookings -> validate overlap/quota -> write row` sequence in an in-process async mutex (`withBookingLock`).
-- For a single apartment building (low write volume), this prevents race conditions on a shared instance while keeping hosting \$0/month.
+- [`createBookingForResident()`](../src/lib/bookings/service.ts) wraps the `read existing bookings -> validate overlap/quota -> write row` sequence in `withBookingLock`: an in-process chain **plus** `withDistributedLock('booking')` from [`rate-limit.ts`](../src/lib/security/rate-limit.ts) (Upstash `SET NX` with TTL, compare-and-delete release), so parallel serverless instances can't double-book.
+- Inside the lock the bookings list is read with `listBookings({ fresh: true })` (bypasses the repository cache).
+- Approving a pending booking re-checks overlap against confirmed bookings (`findOverlappingBooking` in `rules.ts`); approve/reject only act on `pending`, cancel only on `pending`/`confirmed`.
 
 ### 3. Security Model
-- **Passwordless Authentication:** No passwords stored anywhere. [`src/lib/auth/otp.ts`](../src/lib/auth/otp.ts) generates a 6-digit OTP and returns a stateless, HMAC-SHA256 signed challenge token (`exp`, `residentId`, `otpHash`, `salt`) using `AUTH_SECRET`. Verification uses `crypto.timingSafeEqual`.
-- **Session Cookies:** [`src/lib/auth/session.ts`](../src/lib/auth/session.ts) issues a 30-day `HS256` JWT stored in an `HttpOnly`, `SameSite=Lax` cookie (`clubroom_session`, `Secure` in production). Also accepts `Authorization: Bearer <token>` for API clients.
+- **Fail-closed configuration:** [`parseConfig()`](../src/lib/config.ts) throws `ConfigError` at production runtime if `AUTH_SECRET`/`CRON_SECRET` are missing, weak or placeholders, `DEMO_MODE` is not explicit, or no shared rate-limit store is configured. Dev-only fallback secrets exist only outside production.
+- **Passwordless Authentication:** No passwords stored anywhere. [`src/lib/auth/otp.ts`](../src/lib/auth/otp.ts) generates a 6-digit OTP and returns a stateless, HMAC-SHA256 signed challenge token (`jti`, `exp`, `residentId`, `otpHash`, `salt`) using `AUTH_SECRET`. The signature is checked before anything else; codes are compared with `crypto.timingSafeEqual`.
+- **Login abuse controls:** [`src/lib/auth/login-flow.ts`](../src/lib/auth/login-flow.ts) orchestrates request/verify with limits stored in the shared [`RateLimitStore`](../src/lib/security/rate-limit.ts) (Upstash REST in production, memory in dev/tests; keys are HMAC-hashed so no phone numbers/emails are stored):
+  - Request: per-IP (20/h, 50/day) → per-identifier (1/60s, 5/h, 10/day — applied to unknown identifiers too) → per-resident daily → global daily cap (`OTP_DAILY_GLOBAL_LIMIT`, admin alert once/day). Unknown identifiers receive an identical-looking decoy token, so the endpoint can't be used to discover registered numbers.
+  - Verify: 5 attempts per code, 10 failures/hour per resident → 15-minute lock, 30 failures/hour per IP; codes are single-use and a newer code supersedes older ones.
+  - Delivery runs in `after()` so response timing doesn't reveal whether the identifier exists.
+- **Session Cookies:** [`src/lib/auth/session.ts`](../src/lib/auth/session.ts) issues a 30-day `HS256` JWT (verification pinned to `HS256`) stored in an `HttpOnly`, `SameSite=Lax` cookie (`clubroom_session`, `Secure` in production). Also accepts `Authorization: Bearer <token>` for API clients.
+- **Per-request authorization:** [`src/lib/auth/guards.ts`](../src/lib/auth/guards.ts) (`getAuthContext` / `requireResident` / `requireAdmin`) re-reads the resident from the sheet on every request. The JWT only identifies the user; status and role come from the sheet, so deactivating a resident or demoting an admin takes effect immediately. Admins can't change their own role/status; deactivation also cancels upcoming bookings and revokes Nuki keys (`suspendResidentAccess`).
+- **Uploads & media:** [`src/lib/security/file-types.ts`](../src/lib/security/file-types.ts) detects JPEG/PNG/WebP by magic bytes (client-declared MIME is ignored) and PDFs by `%PDF-`; served media gets `nosniff` + sandbox CSP. Photo uploads are limited per resident and only allowed until 48h after the booking ends.
+- **Churn limits:** booking creation 5/day and cancellation 10/day per resident (only successful actions count), Rules PDF 30/min per IP (plus 5-minute public cache).
+- **HTTP headers:** [`next.config.ts`](../next.config.ts) sets HSTS, `nosniff`, `X-Frame-Options: SAMEORIGIN`, `Referrer-Policy`, `Permissions-Policy` and a restrictive CSP (`frame-ancestors`, `object-src`, `base-uri`, `form-action`) for server deployments.
+- **Notification output:** user-supplied values (names, reasons, notes) are HTML-escaped in emails; the console email provider redacts OTP codes unless `DEMO_MODE`.
 - **Role-Based Access Control:**
   - Public: `GET /api/bookings` (anonymized calendar events unless `show_apartment_on_calendar=true` or caller is owner/admin), `GET /api/texts`, `GET /api/rules-pdf`.
   - Authenticated Resident: `POST /api/bookings`, `DELETE /api/bookings/[id]` (own bookings only), `GET/POST /api/bookings/[id]/photos` (own bookings), `GET /api/photos/[photoId]` (own booking photos).
   - Committee Admin (`role === 'admin'`): `/api/admin/overview`, `/api/admin/retry-key/[id]`, `PATCH /api/bookings/[id]` (approve/reject), `PUT /api/checkpoints`, `PUT/DELETE /api/texts`, `POST/DELETE /api/rules-pdf`, `PATCH /api/photos/[photoId]`.
-- **Cron Protection:** `GET/POST /api/cron/sync` accepts either `Authorization: Bearer <CRON_SECRET>` or an authenticated admin session (for the manual "Run Sync" button in the Admin Console).
+- **Cron Protection:** `GET /api/cron/sync` accepts only `Authorization: Bearer <CRON_SECRET>` (constant-time compare). `POST` additionally accepts an active admin session when the request is same-origin (`Sec-Fetch-Site` / `Origin` vs `Host`) — used by the manual "Run Sync" button.
+- **Known gaps:** see the remediation status in [`SECURITY_REVIEW.md`](SECURITY_REVIEW.md#7-remediation-status).
 
 ### 4. Progressive Web App (PWA) & UI System
 - **RTL Hebrew Root:** [`src/app/layout.tsx`](../src/app/layout.tsx) sets `<html lang="he" dir="rtl">`, loads Google Font `Heebo`, mounts `<TextsProvider>`, and wraps all pages in `<AppShell>`.

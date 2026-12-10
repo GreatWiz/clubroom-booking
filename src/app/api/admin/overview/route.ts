@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
-import { getSessionFromRequest } from '@/lib/auth/session';
+import { isErrorResponse, requireAdmin } from '@/lib/auth/guards';
+import { suspendResidentAccess } from '@/lib/bookings/service';
+import { serverText } from '@/lib/i18n/server-texts';
 import { getRepository } from '@/lib/sheets/repository';
 import { getNukiClient } from '@/lib/nuki/client';
 import { getConfig } from '@/lib/config';
@@ -43,10 +45,8 @@ const patchResidentSchema = z.object({
 });
 
 export async function GET() {
-  const session = await getSessionFromRequest();
-  if (!session || session.role !== 'admin') {
-    return NextResponse.json({ error: 'Admin access required' }, { status: 403 });
-  }
+  const auth = await requireAdmin();
+  if (isErrorResponse(auth)) return auth;
 
   const repo = getRepository();
   const [settings, residents, bookings, checkpoints, photos, auditLogs, lockHealth] =
@@ -91,10 +91,9 @@ export async function GET() {
 }
 
 export async function PATCH(req: NextRequest) {
-  const session = await getSessionFromRequest();
-  if (!session || session.role !== 'admin') {
-    return NextResponse.json({ error: 'Admin access required' }, { status: 403 });
-  }
+  const auth = await requireAdmin();
+  if (isErrorResponse(auth)) return auth;
+  const session = auth.session;
 
   const json = await req.json();
   const repo = getRepository();
@@ -127,7 +126,28 @@ export async function PATCH(req: NextRequest) {
         { status: 400 }
       );
     }
-    const saved = await repo.upsertResident(parsed.data.resident);
+    const incoming = parsed.data.resident;
+    const previous = await repo.findResidentById(incoming.resident_id);
+
+    // Committee members cannot change their own role/status (prevents self-restoration
+    // and accidental self-lockout). Another admin must do it. SEC-02.
+    if (
+      incoming.resident_id === auth.resident.resident_id &&
+      (incoming.role !== auth.resident.role || incoming.status !== auth.resident.status)
+    ) {
+      return NextResponse.json(
+        { error: await serverText('errors.selfRoleChange') },
+        { status: 400 }
+      );
+    }
+
+    const saved = await repo.upsertResident(incoming);
+
+    // Suspending a resident immediately cancels their future bookings and revokes door PINs. SEC-08.
+    let revokedBookings = 0;
+    if (previous && previous.status === 'active' && saved.status !== 'active') {
+      revokedBookings = await suspendResidentAccess(auth.resident, saved.resident_id);
+    }
     await repo.appendAudit({
       timestamp: new Date().toISOString(),
       actor_id: session.resident_id,
@@ -136,7 +156,7 @@ export async function PATCH(req: NextRequest) {
       status: 'ok',
       details: `${saved.full_name} (Apt ${saved.apartment})`,
     });
-    return NextResponse.json({ ok: true, resident: saved });
+    return NextResponse.json({ ok: true, resident: saved, revokedBookings });
   }
 
   return NextResponse.json({ error: 'Unsupported patch type' }, { status: 400 });

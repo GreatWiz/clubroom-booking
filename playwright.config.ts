@@ -44,7 +44,7 @@ export default defineConfig({
     },
   ],
   webServer: {
-    command: `DEMO_MODE=true PORT=${PORT} NEXT_PUBLIC_APP_URL=${BASE_URL} npx next dev --hostname 127.0.0.1 --port ${PORT}`,
+    command: `rm -rf .next/dev && DEMO_MODE=true RATE_LIMITS_DISABLED=true PORT=${PORT} NEXT_PUBLIC_APP_URL=${BASE_URL} npx next dev --hostname 127.0.0.1 --port ${PORT}`,
     url: `${BASE_URL}/api/texts`,
     reuseExistingServer: false,
     timeout: 120_000,

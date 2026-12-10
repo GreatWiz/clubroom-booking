@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getSessionFromRequest } from '@/lib/auth/session';
+import { isErrorResponse, requireResident } from '@/lib/auth/guards';
 import { getRepository } from '@/lib/sheets/repository';
 import { buildBookingIcs } from '@/lib/notifications/ics';
 import { getConfig } from '@/lib/config';
@@ -8,8 +8,8 @@ export async function GET(
   _req: NextRequest,
   context: { params: Promise<{ id: string }> }
 ) {
-  const session = await getSessionFromRequest();
-  if (!session) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+  const auth = await requireResident();
+  if (isErrorResponse(auth)) return auth;
 
   const { id } = await context.params;
   const repo = getRepository();
@@ -18,7 +18,7 @@ export async function GET(
     repo.getSettings(),
   ]);
   if (!booking) return NextResponse.json({ error: 'Not found' }, { status: 404 });
-  if (session.role !== 'admin' && booking.resident_id !== session.resident_id) {
+  if (!auth.isAdmin && booking.resident_id !== auth.resident.resident_id) {
     return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
   }
 
@@ -28,6 +28,8 @@ export async function GET(
     headers: {
       'Content-Type': 'text/calendar; charset=utf-8',
       'Content-Disposition': `attachment; filename="clubroom-${booking.date}.ics"`,
+      'Cache-Control': 'private, no-store',
+      'X-Content-Type-Options': 'nosniff',
     },
   });
 }

@@ -26,8 +26,10 @@ export async function sendEmail(payload: EmailPayload): Promise<EmailSendResult>
   const cfg = getConfig();
 
   if (cfg.EMAIL_PROVIDER === 'console') {
+    // Outside the sandbox demo, never write sign-in codes or door PINs to logs.
+    const redact = (v: string) => (cfg.DEMO_MODE ? v : v.replace(/\b\d{6}\b/g, '••••••'));
     console.log(
-      `\n[EMAIL:CONSOLE] To: ${payload.to}\nSubject: ${payload.subject}\n${payload.text}\n`
+      `\n[EMAIL:CONSOLE] To: ${payload.to}\nSubject: ${redact(payload.subject)}\n${redact(payload.text)}\n`
     );
     return { sent: true, provider: 'console', messageId: `console-${Date.now()}` };
   }
