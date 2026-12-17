@@ -124,15 +124,11 @@ npx serve out
 4. Click **Deploy**. If a required secret is missing or weak, the function logs list every problem (`ConfigError`) — fix and redeploy.
 
 ### Step 5: Automated Cron (`/api/cron/sync`)
-[`vercel.json`](../vercel.json) defines a cron schedule (`*/15 * * * *`) calling `/api/cron/sync`.
-- **Vercel Pro:** Runs automatically every 15 minutes with `Authorization: Bearer $CRON_SECRET`.
-- **Vercel Hobby (\$0/month):** Vercel Hobby limits built-in crons to once per day. If Vercel rejects the 15-minute schedule on Hobby:
-  1. Change `vercel.json` schedule to `"0 6 * * *"` (daily cleanup), **or** remove `crons` from `vercel.json`, **and**
-  2. Set up a free external cron job (e.g., [cron-job.org](https://cron-job.org) or a GitHub Actions scheduled workflow) hitting:
-     ```bash
-     curl -fsS -H "Authorization: Bearer $CRON_SECRET" https://<your-domain>/api/cron/sync
-     ```
-     every **15 minutes** for timely post-booking check-out reminders and 24h Nuki app invites.
+- [`vercel.json`](../vercel.json) is pre-configured with a **daily** cron (`0 6 * * *`) so it deploys cleanly on **Vercel Hobby (\$0/month)** without error.
+- For **15-minute** check-out reminders and 24h Nuki app invites on Vercel Hobby, the repo already includes [`.github/workflows/cron-sync.yml`](../.github/workflows/cron-sync.yml):
+  1. Open your GitHub repo → **Settings → Secrets and variables → Actions → New repository secret**.
+  2. Add `APP_URL` (your Vercel URL, e.g. `https://clubroom-booking.vercel.app`) and `CRON_SECRET` (the same value set in Vercel).
+  3. Until both secrets are added, the workflow safely skips without errors. (Alternatively, use [cron-job.org](https://cron-job.org) with `Authorization: Bearer $CRON_SECRET`, or upgrade to Vercel Pro and change `vercel.json` back to `*/15 * * * *`.)
 
 ### Step 6: Post-Deploy Verification Checklist
 1. Open `https://<your-domain>/login` and sign in as your committee admin email — verify the 6-digit OTP email arrives.
