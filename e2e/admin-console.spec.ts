@@ -57,8 +57,8 @@ test.describe('Committee Console (Rules PDF Upload, Live Editable Texts & Durati
     await page.getByRole('button', { name: 'שמור טקסטים' }).click();
     await expect(page.getByText('כל הטקסטים עודכנו ונשמרו בהצלחה!')).toBeVisible();
 
-    // Navigate to Home and verify the live text override renders immediately
-    await page.goto('/');
+    // Navigate to Club Room calendar and verify the live text override renders immediately
+    await page.goto('/clubroom');
     await expect(
       page.getByRole('heading', { name: 'מועדון הדיירים — כותרת מותאמת אישית' })
     ).toBeVisible();

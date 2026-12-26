@@ -17,6 +17,8 @@ export interface SavePhotoInput {
 export interface PhotoStorageAdapter {
   savePhoto(input: SavePhotoInput): Promise<{ storageFileId: string }>;
   readPhoto(storageFileId: string): Promise<{ buffer: Buffer; mimeType: string } | null>;
+  /** Returns true when deleted or already absent (404/ENOENT); false on transient failure so cron can retry. */
+  deletePhoto(storageFileId: string): Promise<boolean>;
 }
 
 const DEMO_PHOTOS_DIR = path.join(process.cwd(), '.demo-data', 'photos');
@@ -47,6 +49,20 @@ class LocalDemoPhotoStorage implements PhotoStorageAdapter {
             : 'image/jpeg';
     return { buffer: fs.readFileSync(targetPath), mimeType };
   }
+
+  async deletePhoto(storageFileId: string): Promise<boolean> {
+    if (!storageFileId) return true;
+    const safe = path.basename(storageFileId);
+    const targetPath = path.join(DEMO_PHOTOS_DIR, safe);
+    try {
+      if (fs.existsSync(targetPath)) {
+        fs.unlinkSync(targetPath);
+      }
+      return true;
+    } catch {
+      return false;
+    }
+  }
 }
 
 class PrivateGoogleDrivePhotoStorage implements PhotoStorageAdapter {
@@ -64,7 +80,7 @@ class PrivateGoogleDrivePhotoStorage implements PhotoStorageAdapter {
   }
 
   private async ensureSubfolder(parentId: string, name: string): Promise<string> {
-    const escaped = name.replace(/'/g, "\\'");
+    const escaped = name.replace(/\\/g, '\\\\').replace(/'/g, "\\'");
     const list = await this.drive.files.list({
       q: `name = '${escaped}' and '${parentId}' in parents and mimeType = 'application/vnd.google-apps.folder' and trashed = false`,
       fields: 'files(id, name)',
@@ -125,9 +141,27 @@ class PrivateGoogleDrivePhotoStorage implements PhotoStorageAdapter {
       return null;
     }
   }
+
+  async deletePhoto(storageFileId: string): Promise<boolean> {
+    if (!storageFileId) return true;
+    try {
+      await this.drive.files.delete({ fileId: storageFileId });
+      return true;
+    } catch (err) {
+      const status = (err as { code?: number; status?: number; response?: { status?: number } })?.code ??
+        (err as { status?: number })?.status ??
+        (err as { response?: { status?: number } })?.response?.status;
+      if (status === 404) return true;
+      return false;
+    }
+  }
 }
 
 let storageSingleton: PhotoStorageAdapter | null = null;
+
+export function setPhotoStorageForTests(adapter: PhotoStorageAdapter | null): void {
+  storageSingleton = adapter;
+}
 
 export function getPhotoStorage(): PhotoStorageAdapter {
   if (storageSingleton) return storageSingleton;

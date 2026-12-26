@@ -33,6 +33,7 @@ export function formatText(
 export const TEXT_GROUP_LABELS: Record<string, string> = {
   app: 'כללי',
   nav: 'תפריט וניווט',
+  hub: 'דף הבית — פורטל הבניין',
   login: 'מסך התחברות',
   home: 'לוח שנה ומסך ראשי',
   order: 'טופס הזמנה ותקנון',

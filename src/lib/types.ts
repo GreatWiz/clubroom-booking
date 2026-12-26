@@ -1,5 +1,10 @@
 export type ResidentRole = 'resident' | 'admin';
-export type ResidentStatus = 'active' | 'pending' | 'suspended';
+export type ResidentStatus = 'active' | 'pending' | 'suspended' | 'moved_out';
+export type OccupancyRole =
+  | 'owner_resident'
+  | 'non_resident_owner'
+  | 'tenant'
+  | 'household_member';
 export type PreferredChannel = 'email' | 'whatsapp' | 'both';
 
 export interface Resident {
@@ -12,6 +17,124 @@ export interface Resident {
   status: ResidentStatus;
   preferred_channel: PreferredChannel;
   notes: string;
+  occupancy_role?: OccupancyRole;
+  clubroom_enabled?: boolean;
+  lease_start_date?: string;
+  lease_end_date?: string;
+  verified_by?: string;
+  updated_at?: string;
+}
+
+export type ApartmentOccupancyStatus = 'owner_occupied' | 'rented' | 'vacant' | 'unregistered';
+
+export interface AccessGate {
+  gate_id: string;
+  name: string;
+  system: 'parking' | 'intercom';
+  palgate_device_id?: string;
+  relay?: string;
+  entrance?: string;
+  active: boolean;
+}
+
+export interface Apartment {
+  apartment_id: string;
+  entrance: string;
+  floor: string;
+  occupancy_status: ApartmentOccupancyStatus;
+  parking_spots: string; // e.g. "P-14, P-15"
+  allowed_gates: string[]; // gate_ids for PalGate parking gates
+  max_parking_phones: number;
+  max_parking_plates: number;
+  intercom_display_name: string;
+  max_intercom_phones: number;
+  notes: string;
+  updated_at: string;
+}
+
+export type AccessSystem = 'intercom' | 'parking';
+export type AccessCredentialType =
+  | 'intercom_phone'
+  | 'intercom_label'
+  | 'gate_phone'
+  | 'license_plate'
+  | 'remote_fob';
+export type AccessCredentialStatus =
+  | 'pending_approval'
+  | 'approved_to_provision'
+  | 'active'
+  | 'pending_revocation'
+  | 'revoked'
+  | 'rejected';
+
+export interface AccessCredential {
+  credential_id: string;
+  apartment: string;
+  resident_id: string;
+  system: AccessSystem;
+  gate_id: string;
+  credential_type: AccessCredentialType;
+  value: string;
+  label: string;
+  parking_spot: string;
+  status: AccessCredentialStatus;
+  external_ref: string;
+  requested_at: string;
+  provisioned_at: string;
+  provisioned_by: string;
+  revoked_at: string;
+  notes: string;
+}
+
+export type RegistrationRequestType =
+  | 'new_owner'
+  | 'new_tenant'
+  | 'household_member'
+  | 'access_change'
+  | 'move_out';
+export type OwnerApprovalStatus =
+  | 'not_required'
+  | 'pending_owner'
+  | 'owner_approved'
+  | 'owner_rejected';
+export type CommitteeRequestStatus = 'pending' | 'approved' | 'rejected' | 'cancelled';
+
+export interface RequestedIntercomPayload {
+  display_name?: string;
+  phones?: string[];
+  gate_id?: string;
+}
+
+export interface RequestedParkingPayload {
+  phones?: Array<{ value: string; label?: string }>;
+  plates?: Array<{ value: string; label?: string }>;
+  parking_spot?: string;
+  gate_ids?: string[];
+}
+
+export interface RegistrationRequest {
+  request_id: string;
+  request_type: RegistrationRequestType;
+  apartment: string;
+  applicant_name: string;
+  applicant_email: string;
+  applicant_phone: string;
+  claimed_role: OccupancyRole;
+  lease_start: string;
+  lease_end: string;
+  requested_clubroom: boolean;
+  requested_intercom_json: string;
+  requested_parking_json: string;
+  replaces_credential_ids: string;
+  proof_file_id: string;
+  proof_type: string;
+  owner_approval_status: OwnerApprovalStatus;
+  owner_approved_by: string;
+  committee_status: CommitteeRequestStatus;
+  reviewed_by: string;
+  review_note: string;
+  created_at: string;
+  updated_at: string;
 }
 
 export type BookingStatus = 'pending' | 'confirmed' | 'cancelled' | 'rejected' | 'completed';
@@ -69,6 +192,22 @@ export interface BuildingSettings {
   rules_pdf_enabled: boolean;
   rules_pdf_file_id: string;
   rules_pdf_filename: string;
+  // Portal Hub & Registry settings
+  hub_announcement_text: string;
+  hub_announcement_type: 'info' | 'warn';
+  allow_non_resident_owner_clubroom: boolean;
+  require_proof_for_owner: boolean;
+  require_proof_for_tenant: boolean;
+  default_max_intercom_phones: number;
+  default_max_parking_phones_per_spot: number;
+  default_max_parking_plates_per_spot: number;
+  proof_retention_days: number;
+  lease_expiry_warning_days: number;
+  access_gates_json: string;
+  module_registry_enabled: boolean;
+  module_maintenance_enabled: boolean;
+  module_notices_enabled: boolean;
+  module_polls_enabled: boolean;
 }
 
 export type CheckpointStage = 'both' | 'before' | 'after' | 'booking';
@@ -195,6 +334,62 @@ export interface PublicCalendarEvent {
   apartment?: string;
 }
 
+export const DEFAULT_ACCESS_GATES: AccessGate[] = [
+  {
+    gate_id: 'GATE-MAIN',
+    name: 'שער חניה ראשי',
+    system: 'parking',
+    palgate_device_id: '',
+    relay: '1',
+    active: true,
+  },
+  {
+    gate_id: 'GATE-L1',
+    name: 'שער חניה מפלס -1',
+    system: 'parking',
+    palgate_device_id: '',
+    relay: '1',
+    active: true,
+  },
+  {
+    gate_id: 'GATE-L2',
+    name: 'שער חניה מפלס -2',
+    system: 'parking',
+    palgate_device_id: '',
+    relay: '1',
+    active: true,
+  },
+  {
+    gate_id: 'INTERCOM-MAIN',
+    name: 'אינטרקום דלת כניסה',
+    system: 'intercom',
+    entrance: 'ראשי',
+    active: true,
+  },
+];
+
+export function parseAccessGates(json?: string): AccessGate[] {
+  if (!json || !json.trim()) return DEFAULT_ACCESS_GATES;
+  try {
+    const parsed = JSON.parse(json);
+    if (!Array.isArray(parsed)) return DEFAULT_ACCESS_GATES;
+    const valid = parsed
+      .filter((g): g is AccessGate => Boolean(g && typeof g.gate_id === 'string' && typeof g.name === 'string'))
+      .map((g) => ({
+        gate_id: g.gate_id.trim(),
+        name: g.name.trim(),
+        system: (g.system === 'intercom' ? 'intercom' : 'parking') as 'parking' | 'intercom',
+        palgate_device_id: typeof g.palgate_device_id === 'string' ? g.palgate_device_id : '',
+        relay: typeof g.relay === 'string' ? g.relay : '1',
+        entrance: typeof g.entrance === 'string' ? g.entrance : '',
+        active: g.active !== false,
+      }));
+    return valid.length > 0 ? valid : DEFAULT_ACCESS_GATES;
+  } catch {
+    return DEFAULT_ACCESS_GATES;
+  }
+}
+
 export const DEFAULT_SETTINGS: BuildingSettings = {
   building_name: 'בית האלון',
   timezone: 'Asia/Jerusalem',
@@ -219,6 +414,21 @@ export const DEFAULT_SETTINGS: BuildingSettings = {
   rules_pdf_enabled: true,
   rules_pdf_file_id: '',
   rules_pdf_filename: 'תקנון-מועדון-הדיירים.pdf',
+  hub_announcement_text: '',
+  hub_announcement_type: 'info',
+  allow_non_resident_owner_clubroom: false,
+  require_proof_for_owner: false,
+  require_proof_for_tenant: false,
+  default_max_intercom_phones: 2,
+  default_max_parking_phones_per_spot: 2,
+  default_max_parking_plates_per_spot: 2,
+  proof_retention_days: 7,
+  lease_expiry_warning_days: 30,
+  access_gates_json: JSON.stringify(DEFAULT_ACCESS_GATES),
+  module_registry_enabled: true,
+  module_maintenance_enabled: false,
+  module_notices_enabled: false,
+  module_polls_enabled: false,
 };
 
 export const DEFAULT_CHECKPOINTS: PhotoCheckpoint[] = [

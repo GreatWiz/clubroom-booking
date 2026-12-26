@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
-import { getAuthContext, isErrorResponse, requireResident } from '@/lib/auth/guards';
+import { getAuthContext, isErrorResponse, requireClubroomAccess } from '@/lib/auth/guards';
 import { LIMITS, checkLimit, consume } from '@/lib/security/rate-limit';
 import { serverText } from '@/lib/i18n/server-texts';
 import { getRepository } from '@/lib/sheets/repository';
@@ -71,7 +71,10 @@ export async function GET() {
 }
 
 export async function POST(req: NextRequest) {
-  const auth = await requireResident('Please sign in to book the club room.');
+  const auth = await requireClubroomAccess(
+    'Please sign in to book the club room.',
+    await serverText('errors.clubroomDisabled')
+  );
   if (isErrorResponse(auth)) return auth;
   const resident = auth.resident;
 

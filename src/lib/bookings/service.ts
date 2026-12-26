@@ -12,12 +12,20 @@ import {
 } from '@/lib/bookings/rules';
 import {
   sendAdminAlertNotification,
+  sendAdminPhotosReadyNotification,
   sendBookingCancelledNotification,
   sendBookingConfirmedNotification,
   sendBookingPendingNotification,
   sendPostBookingReminderNotification,
 } from '@/lib/notifications/router';
-import type { Booking, InspectionPhoto, PhotoStage, Resident } from '@/lib/types';
+import {
+  parseAccessGates,
+  type Booking,
+  type InspectionPhoto,
+  type PhotoStage,
+  type Resident,
+} from '@/lib/types';
+import { getAccessHardwareAdapter } from '@/lib/access/palgate';
 import { withDistributedLock } from '@/lib/security/rate-limit';
 import {
   LATE_CANCELLATION_HOURS,
@@ -218,6 +226,7 @@ export async function approveOrRejectBooking(
   decision: 'approve' | 'reject',
   adminNotes = ''
 ): Promise<Booking> {
+  if (admin.role !== 'admin') throw new Error('Forbidden');
   const repo = getRepository();
   const [booking, settings] = await Promise.all([
     repo.findBookingById(bookingId),
@@ -388,6 +397,7 @@ export async function cancelBooking(
 }
 
 export async function retryNukiKey(admin: Resident, bookingId: string): Promise<Booking> {
+  if (admin.role !== 'admin') throw new Error('Forbidden');
   const repo = getRepository();
   const [booking, settings] = await Promise.all([
     repo.findBookingById(bookingId),
@@ -438,10 +448,57 @@ export async function retryNukiKey(admin: Resident, bookingId: string): Promise<
 }
 
 /**
- * Called when a resident is suspended/removed: cancels their upcoming bookings and revokes any
- * door PINs so suspension really cuts physical access (SEC-08). Returns the number cancelled.
+ * Revokes / queues revocation for all active or approved PalGate & Door Intercom credentials
+ * belonging to a resident via the configured AccessHardwareAdapter.
  */
-export async function suspendResidentAccess(admin: Resident, residentId: string): Promise<number> {
+export async function revokeResidentAccessCredentials(
+  admin: Resident,
+  residentId: string,
+  reason = 'השעיית / ניתוק דייר'
+): Promise<number> {
+  if (admin.role !== 'admin') throw new Error('Forbidden');
+  const repo = getRepository();
+  const [settings, creds, apartments] = await Promise.all([
+    repo.getSettings(),
+    repo.listAccessCredentials({ residentId }, { fresh: true }),
+    repo.listApartments({ fresh: true }),
+  ]);
+  const hardware = getAccessHardwareAdapter();
+  const gateById = new Map(parseAccessGates(settings.access_gates_json).map((g) => [g.gate_id, g]));
+  const aptById = new Map(apartments.map((a) => [a.apartment_id, a]));
+  const nowIso = new Date().toISOString();
+
+  let revokedCount = 0;
+  for (const cred of creds) {
+    if (cred.status === 'active' || cred.status === 'approved_to_provision') {
+      const revokeRes = await hardware.revokeCredential(
+        cred,
+        aptById.get(cred.apartment) ?? null,
+        gateById.get(cred.gate_id) ?? null
+      );
+      await repo.upsertAccessCredential({
+        ...cred,
+        status: revokeRes.status,
+        revoked_at: revokeRes.status === 'revoked' ? nowIso : cred.revoked_at,
+        notes: `${reason} (${nowIso.slice(0, 10)})`,
+      });
+      revokedCount++;
+    }
+  }
+  return revokedCount;
+}
+
+/**
+ * Called when a resident is suspended/removed: cancels their upcoming bookings, revokes any
+ * Nuki door PINs, and queues their PalGate/intercom credentials for revocation (SEC-08).
+ * Returns the number of cancelled bookings.
+ */
+export async function suspendResidentAccess(
+  admin: Resident,
+  residentId: string,
+  options?: { skipCredentials?: boolean; reason?: string }
+): Promise<number> {
+  if (admin.role !== 'admin') throw new Error('Forbidden');
   const repo = getRepository();
   const now = Date.now();
   const bookings = await repo.listBookings({ fresh: true });
@@ -467,13 +524,32 @@ export async function suspendResidentAccess(admin: Resident, residentId: string)
       });
     }
   }
+  let revokedCreds = 0;
+  if (!options?.skipCredentials) {
+    try {
+      revokedCreds = await revokeResidentAccessCredentials(
+        admin,
+        residentId,
+        options?.reason || 'השעיית / ניתוק דייר'
+      );
+    } catch (err) {
+      await repo.appendAudit({
+        timestamp: new Date().toISOString(),
+        actor_id: admin.resident_id,
+        action: 'SUSPEND_CREDENTIAL_REVOKE_FAILED',
+        booking_id: residentId,
+        status: 'error',
+        details: String(err),
+      });
+    }
+  }
   await repo.appendAudit({
     timestamp: new Date().toISOString(),
     actor_id: admin.resident_id,
     action: 'RESIDENT_ACCESS_SUSPENDED',
     booking_id: '',
     status: 'ok',
-    details: `${residentId}: cancelled ${cancelled} upcoming booking(s) and revoked their door codes`,
+    details: `${residentId}: cancelled ${cancelled} upcoming booking(s), queued ${revokedCreds} PalGate/intercom credential(s) for revocation`,
   });
   return cancelled;
 }
@@ -535,18 +611,67 @@ export async function saveWizardPhoto(params: {
     admin_review_status: 'pending',
   };
 
-  await repo.upsertPhoto(photo);
+  const { updatedBooking, stageJustCompleted, stagePhotoCount } = await withDistributedLock(
+    `photo:${booking.booking_id}`,
+    async () => {
+      const freshBookings = await repo.listBookings({ fresh: true });
+      const freshBooking = freshBookings.find((b) => b.booking_id === booking.booking_id) ?? booking;
+      const prevBeforeStatus = freshBooking.before_photos_status;
+      const prevAfterStatus = freshBooking.after_photos_status;
+      const prevStagePhotos =
+        params.stage === 'booking'
+          ? (await repo.listPhotos(booking.booking_id, { fresh: true })).filter(
+              (p) => p.stage === 'booking'
+            )
+          : [];
 
-  const bookingPhotos = await repo.listPhotos(booking.booking_id);
-  const patch: Partial<Booking> = {};
-  if (params.stage === 'before') {
-    patch.before_photos_status = computePhotoCompletionStatus(checkpoints, bookingPhotos, 'before');
-  } else if (params.stage === 'after') {
-    patch.after_photos_status = computePhotoCompletionStatus(checkpoints, bookingPhotos, 'after');
-  }
+      await repo.upsertPhoto(photo);
 
-  const updatedBooking =
-    Object.keys(patch).length > 0 ? await repo.updateBooking(booking.booking_id, patch) : booking;
+      const bookingPhotos = await repo.listPhotos(booking.booking_id, { fresh: true });
+      const patch: Partial<Booking> = {};
+      if (params.stage === 'before') {
+        patch.before_photos_status = computePhotoCompletionStatus(checkpoints, bookingPhotos, 'before');
+      } else if (params.stage === 'after') {
+        patch.after_photos_status = computePhotoCompletionStatus(checkpoints, bookingPhotos, 'after');
+      }
+
+      const nextBooking =
+        Object.keys(patch).length > 0
+          ? await repo.updateBooking(booking.booking_id, patch)
+          : freshBooking;
+
+      let bookingStageJustCompleted = false;
+      if (params.stage === 'booking') {
+        const requiredBookingChks = getCheckpointsForStage(checkpoints, 'booking').filter(
+          (c) => c.required
+        );
+        const prevSet = new Set(prevStagePhotos.map((p) => p.checkpoint_id));
+        const nextSet = new Set(
+          bookingPhotos.filter((p) => p.stage === 'booking').map((p) => p.checkpoint_id)
+        );
+        bookingStageJustCompleted =
+          requiredBookingChks.length > 0
+            ? requiredBookingChks.every((c) => nextSet.has(c.checkpoint_id)) &&
+              !requiredBookingChks.every((c) => prevSet.has(c.checkpoint_id))
+            : prevStagePhotos.length === 0 && nextSet.size > 0;
+      }
+
+      const completedNow =
+        (params.stage === 'before' &&
+          patch.before_photos_status === 'complete' &&
+          prevBeforeStatus !== 'complete') ||
+        (params.stage === 'after' &&
+          patch.after_photos_status === 'complete' &&
+          prevAfterStatus !== 'complete') ||
+        bookingStageJustCompleted;
+
+      return {
+        updatedBooking: nextBooking,
+        stageJustCompleted: completedNow,
+        stagePhotoCount: bookingPhotos.filter((p) => p.stage === params.stage).length,
+      };
+    }
+  );
 
   await repo.appendAudit({
     timestamp: new Date().toISOString(),
@@ -556,6 +681,38 @@ export async function saveWizardPhoto(params: {
     status: 'ok',
     details: `${params.stage}/${checkpoint.checkpoint_id} (${photo.photo_id})`,
   });
+
+  // Notify committee admins to review the photos once a stage reaches completion (isolated so email failure never fails photo upload)
+  if (stageJustCompleted) {
+    try {
+      const [settings, residents] = await Promise.all([repo.getSettings(), repo.listResidents()]);
+      const admins = residents.filter((r) => r.role === 'admin' && r.status === 'active');
+      await sendAdminPhotosReadyNotification(
+        admins,
+        updatedBooking,
+        params.stage,
+        stagePhotoCount,
+        settings
+      );
+      await repo.appendAudit({
+        timestamp: new Date().toISOString(),
+        actor_id: params.actor.resident_id,
+        action: 'ADMIN_NOTIFIED_PHOTOS_READY',
+        booking_id: booking.booking_id,
+        status: 'ok',
+        details: `Notified committee to review ${params.stage} photos (${stagePhotoCount} photo(s))`,
+      });
+    } catch (err) {
+      await repo.appendAudit({
+        timestamp: new Date().toISOString(),
+        actor_id: params.actor.resident_id,
+        action: 'ADMIN_NOTIFY_PHOTOS_FAILED',
+        booking_id: booking.booking_id,
+        status: 'warn',
+        details: String(err),
+      });
+    }
+  }
 
   return { photo, booking: updatedBooking };
 }
@@ -572,8 +729,8 @@ export async function runScheduledSync(now = new Date()): Promise<CronSyncSummar
   const repo = getRepository();
   const [settings, bookings, residents] = await Promise.all([
     repo.getSettings(),
-    repo.listBookings(),
-    repo.listResidents(),
+    repo.listBookings({ fresh: true }),
+    repo.listResidents({ fresh: true }),
   ]);
   const admins = residents.filter((r) => r.role === 'admin');
   const residentById = new Map(residents.map((r) => [r.resident_id, r]));

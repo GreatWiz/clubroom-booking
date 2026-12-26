@@ -1,12 +1,12 @@
 # Data Model, Google Sheets Schema & Binary Storage
 
-The production database is a single **Google Sheet** with **7 tabs** (bootstrapped via `npm run sheet:init`), paired with a **private Google Drive folder** for compressed inspection photos and the admin-uploaded Rules PDF.
+The production database is a single **Google Sheet** with **11 tabs** (bootstrapped via `npm run sheet:init`), paired with a **private Google Drive folder** for compressed inspection photos, registration proofs, and the admin-uploaded Rules PDF.
 
 All TypeScript interfaces live in [`src/lib/types.ts`](../src/lib/types.ts), and row serialization lives in [`src/lib/sheets/schema.ts`](../src/lib/sheets/schema.ts).
 
 ---
 
-## Google Sheets Tabs (7 Tabs)
+## Google Sheets Tabs (11 Tabs)
 
 ### 1. `Residents`
 Allowlist of authorized residents and committee admins. Only rows with `status = active` can log in.
@@ -106,6 +106,17 @@ Append-only audit trail (`timestamp`, `actor_id`, `action`, `booking_id`, `statu
 ### 8. `ApartmentStats`
 Auto-maintained per-apartment abuse & usage summary refreshed after booking/cancellation/approval events and on every cron sync (lazily created if missing on an existing spreadsheet): `apartment`, `residents`, `active_now`, `bookings_30d`, `cancellations_30d`, `late_cancellations_30d`, `short_notice_30d`, `hours_30d`, `total_bookings`, `total_cancellations`, `total_late_cancellations`, `total_short_notice`, `total_hours`, `overdue_photos`, `flagged_photos`, `abuse_flags`, `updated_at`.
 
+### 9. `Apartments`
+Master directory of building units (`apartment_id`, `entrance`, `floor`, `occupancy_status` [`owner_occupied` \| `rented` \| `vacant` \| `unregistered`], `parking_spots`, `allowed_gates` [comma-separated PalGate `gate_id`s], `max_parking_phones`, `max_parking_plates`, `intercom_display_name`, `max_intercom_phones`, `notes`, `updated_at`). Gate definitions live in `Settings.access_gates_json`.
+
+### 10. `AccessCredentials`
+Active, queued, and historical credentials per apartment & gate (`credential_id`, `apartment`, `resident_id`, `system` [`intercom` \| `parking`], `gate_id`, `credential_type` [`intercom_phone` \| `intercom_label` \| `gate_phone` \| `license_plate` \| `remote_fob`], `value`, `label`, `parking_spot`, `status` [`pending_approval` \| `approved_to_provision` \| `active` \| `pending_revocation` \| `revoked` \| `rejected`], `external_ref`, `requested_at`, `provisioned_at`, `provisioned_by`, `revoked_at`, `notes`).
+
+### 11. `RegistrationRequests`
+Queue for OTP-verified self-registration, owner-initiated tenant onboarding, and intercom/PalGate access change requests (`request_id`, `request_type`, `apartment`, `applicant_name`, `applicant_email`, `applicant_phone`, `claimed_role`, `lease_start`, `lease_end`, `requested_clubroom`, `requested_intercom_json`, `requested_parking_json`, `replaces_credential_ids`, `proof_file_id`, `proof_type`, `owner_approval_status`, `owner_approved_by`, `committee_status`, `reviewed_by`, `review_note`, `created_at`, `updated_at`).
+
+*(Note: `Residents` was extended with backward-compatible trailing columns `J–O`: `occupancy_role`, `clubroom_enabled`, `lease_start_date`, `lease_end_date`, `verified_by`, `updated_at`, and `status` now supports `moved_out`.)*
+
 ---
 
 ## Private Binary Storage Layout
@@ -114,5 +125,6 @@ Implemented in [`src/lib/storage/adapter.ts`](../src/lib/storage/adapter.ts):
 - **Production (`PrivateGoogleDrivePhotoStorage`):** Stores files inside `GOOGLE_DRIVE_PHOTOS_FOLDER_ID` using automatic subfolders:
   - Inspection photos: `<Root>/<YYYY-MM>/<bookingId>_Apt<apartment>/<stage>_<checkpointId>_<ts>.jpg`
   - Rules PDF: `<Root>/rules/BUILDING_RULES_AptADMIN/rules_<ts>.pdf`
+  - Registration Proofs *(auto-purged on approval/rejection or after `proof_retention_days`)*: `<Root>/RegistryProofs/REGISTRY_PROOF_Apt<apartment>/proof_<ts>.<ext>`
 - **Local Demo (`LocalDemoPhotoStorage`):** Stores files under `.demo-data/photos/` (git-ignored).
 - **Static GitHub Pages (`static-demo.ts`):** Stores compressed images and uploaded PDFs as data URLs in `localStorage`.

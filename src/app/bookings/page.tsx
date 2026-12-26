@@ -92,7 +92,7 @@ export default function MyBookingsPage() {
           <h1 className="page-title">{t('bookings.title')}</h1>
           <p className="page-subtitle">{t('bookings.subtitle')}</p>
         </div>
-        <Link href="/" className="btn btn-primary">
+        <Link href="/clubroom" className="btn btn-primary">
           {t('bookings.newBooking')}
         </Link>
       </div>
@@ -108,7 +108,7 @@ export default function MyBookingsPage() {
           <div style={{ fontWeight: 600, fontSize: 17 }}>{t('bookings.emptyTitle')}</div>
           <div style={{ color: 'var(--ink-muted)', fontSize: 14 }}>{t('bookings.emptySub')}</div>
           <div>
-            <Link href="/" className="btn btn-primary">
+            <Link href="/clubroom" className="btn btn-primary">
               {t('bookings.browseCalendar')}
             </Link>
           </div>

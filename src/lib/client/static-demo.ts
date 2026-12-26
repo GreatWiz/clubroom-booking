@@ -1,6 +1,8 @@
 'use client';
 
 import type {
+  AccessCredential,
+  Apartment,
   AuditLogEntry,
   Booking,
   BuildingSettings,
@@ -8,12 +10,25 @@ import type {
   PhotoCheckpoint,
   PhotoStage,
   PublicCalendarEvent,
+  RegistrationRequest,
   Resident,
 } from '@/lib/types';
-import { DEFAULT_CHECKPOINTS, DEFAULT_SETTINGS } from '@/lib/types';
+import { DEFAULT_CHECKPOINTS, DEFAULT_SETTINGS, parseAccessGates } from '@/lib/types';
 import { DEFAULT_TEXTS, mergeTexts } from '@/lib/i18n/texts';
 import { getBookingEndDate, validateBookingCandidate } from '@/lib/bookings/rules';
 import { computeUsageStatsBundle } from '@/lib/stats/usage-stats';
+import { getVisiblePortalModules } from '@/lib/portal/modules';
+import {
+  computePalGateDrift,
+  formatPalGateCsv,
+  normalizeIsraeliPhone,
+  parsePalGateExportText,
+} from '@/lib/access/palgate';
+import {
+  countUniqueQuotaUsage,
+  getApartmentQuotaLimit,
+  resolveGatesForApartment,
+} from '@/lib/access/quotas';
 
 interface StaticDemoDb {
   settings: BuildingSettings;
@@ -27,9 +42,12 @@ interface StaticDemoDb {
   auditLogs: AuditLogEntry[];
   sessionResidentId: string | null;
   pendingOtp?: { residentId: string; code: string; token: string };
+  apartments?: Apartment[];
+  accessCredentials?: AccessCredential[];
+  registrationRequests?: RegistrationRequest[];
 }
 
-const STORAGE_KEY = 'clubroom_static_demo_he_v5';
+const STORAGE_KEY = 'clubroom_static_demo_he_v7';
 
 function buildSeedDb(): StaticDemoDb {
   const today = new Date();
@@ -43,7 +61,11 @@ function buildSeedDb(): StaticDemoDb {
   const nowIso = today.toISOString();
 
   return {
-    settings: { ...DEFAULT_SETTINGS },
+    settings: {
+      ...DEFAULT_SETTINGS,
+      hub_announcement_text:
+        'מעדכנים את רשימת הטלפונים בשערי החניה (PalGate) — נא לוודא שפרטי הדירה מעודכנים תחת ״הדירה שלי״.',
+    },
     residents: [
       {
         resident_id: 'RES-ADMIN',
@@ -55,6 +77,8 @@ function buildSeedDb(): StaticDemoDb {
         status: 'active',
         preferred_channel: 'email',
         notes: 'יו"ר ועד הבית',
+        occupancy_role: 'owner_resident',
+        clubroom_enabled: true,
       },
       {
         resident_id: 'RES-001',
@@ -66,6 +90,21 @@ function buildSeedDb(): StaticDemoDb {
         status: 'active',
         preferred_channel: 'email',
         notes: 'בעלת דירה',
+        occupancy_role: 'owner_resident',
+        clubroom_enabled: true,
+      },
+      {
+        resident_id: 'RES-OWNER-7',
+        full_name: 'אבי מזרחי',
+        apartment: '7ג',
+        email: 'avi.owner@oakwood.house',
+        phone_e164: '+972527770001',
+        role: 'resident',
+        status: 'active',
+        preferred_channel: 'email',
+        notes: 'בעל דירה משכיר',
+        occupancy_role: 'non_resident_owner',
+        clubroom_enabled: false,
       },
       {
         resident_id: 'RES-002',
@@ -77,6 +116,10 @@ function buildSeedDb(): StaticDemoDb {
         status: 'active',
         preferred_channel: 'email',
         notes: 'שוכר',
+        occupancy_role: 'tenant',
+        clubroom_enabled: true,
+        lease_start_date: '2026-01-01',
+        lease_end_date: '2027-01-31',
       },
       {
         resident_id: 'RES-003',
@@ -88,6 +131,8 @@ function buildSeedDb(): StaticDemoDb {
         status: 'active',
         preferred_channel: 'email',
         notes: 'בעלת דירה',
+        occupancy_role: 'owner_resident',
+        clubroom_enabled: true,
       },
     ],
     bookings: [
@@ -203,6 +248,201 @@ function buildSeedDb(): StaticDemoDb {
         booking_id: '',
         status: 'ok',
         details: 'אתחול תצוגת דמו מקומית בדפדפן',
+      },
+    ],
+    apartments: [
+      {
+        apartment_id: '1א',
+        entrance: 'ראשי',
+        floor: '1',
+        occupancy_status: 'owner_occupied',
+        parking_spots: 'P-1',
+        allowed_gates: ['GATE-MAIN', 'GATE-L1'],
+        max_parking_phones: 2,
+        max_parking_plates: 2,
+        intercom_display_name: 'לוי (ועד)',
+        max_intercom_phones: 2,
+        notes: '',
+        updated_at: nowIso,
+      },
+      {
+        apartment_id: '4ב',
+        entrance: 'ראשי',
+        floor: '2',
+        occupancy_status: 'owner_occupied',
+        parking_spots: 'P-14',
+        allowed_gates: ['GATE-MAIN', 'GATE-L1'],
+        max_parking_phones: 2,
+        max_parking_plates: 2,
+        intercom_display_name: 'משפחת כהן',
+        max_intercom_phones: 2,
+        notes: '',
+        updated_at: nowIso,
+      },
+      {
+        apartment_id: '7ג',
+        entrance: 'ראשי',
+        floor: '3',
+        occupancy_status: 'rented',
+        parking_spots: 'P-21',
+        allowed_gates: ['GATE-MAIN', 'GATE-L2'],
+        max_parking_phones: 2,
+        max_parking_plates: 2,
+        intercom_display_name: 'שפירא',
+        max_intercom_phones: 2,
+        notes: '',
+        updated_at: nowIso,
+      },
+      {
+        apartment_id: '9ד',
+        entrance: 'ראשי',
+        floor: '4',
+        occupancy_status: 'owner_occupied',
+        parking_spots: 'P-24',
+        allowed_gates: ['GATE-MAIN', 'GATE-L2'],
+        max_parking_phones: 2,
+        max_parking_plates: 2,
+        intercom_display_name: 'ברק',
+        max_intercom_phones: 2,
+        notes: '',
+        updated_at: nowIso,
+      },
+      {
+        apartment_id: '12',
+        entrance: 'ראשי',
+        floor: '5',
+        occupancy_status: 'unregistered',
+        parking_spots: 'P-28',
+        allowed_gates: ['GATE-MAIN', 'GATE-L1'],
+        max_parking_phones: 2,
+        max_parking_plates: 2,
+        intercom_display_name: '',
+        max_intercom_phones: 2,
+        notes: '',
+        updated_at: nowIso,
+      },
+    ],
+    accessCredentials: [
+      {
+        credential_id: 'ACC-DEMO-1',
+        apartment: '4ב',
+        resident_id: 'RES-001',
+        system: 'parking',
+        gate_id: 'GATE-MAIN',
+        credential_type: 'gate_phone',
+        value: '+972502222222',
+        label: 'דנה כהן',
+        parking_spot: 'P-14',
+        status: 'active',
+        external_ref: '',
+        requested_at: nowIso,
+        provisioned_at: nowIso,
+        provisioned_by: 'RES-ADMIN',
+        revoked_at: '',
+        notes: '',
+      },
+      {
+        credential_id: 'ACC-DEMO-2',
+        apartment: '4ב',
+        resident_id: 'RES-001',
+        system: 'parking',
+        gate_id: 'GATE-L1',
+        credential_type: 'gate_phone',
+        value: '+972502222222',
+        label: 'דנה כהן',
+        parking_spot: 'P-14',
+        status: 'active',
+        external_ref: '',
+        requested_at: nowIso,
+        provisioned_at: nowIso,
+        provisioned_by: 'RES-ADMIN',
+        revoked_at: '',
+        notes: '',
+      },
+      {
+        credential_id: 'ACC-DEMO-3',
+        apartment: '4ב',
+        resident_id: 'RES-001',
+        system: 'intercom',
+        gate_id: 'INTERCOM-MAIN',
+        credential_type: 'intercom_phone',
+        value: '+972502222222',
+        label: 'משפחת כהן',
+        parking_spot: '',
+        status: 'active',
+        external_ref: '',
+        requested_at: nowIso,
+        provisioned_at: nowIso,
+        provisioned_by: 'RES-ADMIN',
+        revoked_at: '',
+        notes: '',
+      },
+      {
+        credential_id: 'ACC-DEMO-4',
+        apartment: '7ג',
+        resident_id: 'RES-002',
+        system: 'parking',
+        gate_id: 'GATE-L2',
+        credential_type: 'gate_phone',
+        value: '+972503333333',
+        label: 'עומר שפירא',
+        parking_spot: 'P-21',
+        status: 'approved_to_provision',
+        external_ref: '',
+        requested_at: nowIso,
+        provisioned_at: '',
+        provisioned_by: '',
+        revoked_at: '',
+        notes: '',
+      },
+      {
+        credential_id: 'ACC-DEMO-OLD',
+        apartment: '7ג',
+        resident_id: 'RES-EX-7',
+        system: 'parking',
+        gate_id: 'GATE-L2',
+        credential_type: 'gate_phone',
+        value: '+972526665544',
+        label: 'גיא מזרחי (עזב)',
+        parking_spot: 'P-21',
+        status: 'pending_revocation',
+        external_ref: '',
+        requested_at: nowIso,
+        provisioned_at: nowIso,
+        provisioned_by: 'RES-ADMIN',
+        revoked_at: '',
+        notes: 'סיום שכירות',
+      },
+    ],
+    registrationRequests: [
+      {
+        request_id: 'REQ-DEMO-101',
+        request_type: 'new_owner',
+        apartment: '12',
+        applicant_name: 'איתן מור',
+        applicant_email: 'eitan@oakwood.house',
+        applicant_phone: '+972547778899',
+        claimed_role: 'owner_resident',
+        lease_start: '',
+        lease_end: '',
+        requested_clubroom: true,
+        requested_intercom_json: JSON.stringify({
+          display_name: 'משפחת מור',
+          phones: ['+972547778899'],
+        }),
+        requested_parking_json: JSON.stringify({
+          phones: [{ value: '+972547778899', label: 'איתן מור' }],
+        }),
+        replaces_credential_ids: '',
+        proof_file_id: '',
+        proof_type: '',
+        owner_approval_status: 'not_required',
+        owner_approved_by: '',
+        committee_status: 'pending',
+        reviewed_by: '',
+        review_note: '',
+        created_at: nowIso,
+        updated_at: nowIso,
       },
     ],
     sessionResidentId: 'RES-001',
@@ -420,6 +660,16 @@ export async function handleStaticDemoApi(path: string, init?: RequestInit): Pro
 
   if (pathname === '/api/bookings' && method === 'POST') {
     if (!current) return jsonResponse({ error: 'יש להתחבר לפני ביצוע הזמנה.' }, 401);
+    if (
+      current.role !== 'admin' &&
+      current.clubroom_enabled === false &&
+      !(current.occupancy_role === 'non_resident_owner' && db.settings.allow_non_resident_owner_clubroom)
+    ) {
+      return jsonResponse(
+        { error: 'לפי מדיניות הבניין, חשבון זה אינו מורשה להזמין את מועדון הדיירים.' },
+        403
+      );
+    }
     const body = JSON.parse(String(init?.body || '{}')) as {
       date: string;
       end_date?: string;
@@ -636,6 +886,12 @@ export async function handleStaticDemoApi(path: string, init?: RequestInit): Pro
         auditLogs: db.auditLogs,
         settings: db.settings,
       });
+      const pendingRequests = (db.registrationRequests || []).filter(
+        (r) => r.committee_status === 'pending'
+      ).length;
+      const pendingAccessQueue = (db.accessCredentials || []).filter(
+        (c) => c.status === 'approved_to_provision' || c.status === 'pending_revocation'
+      ).length;
       return jsonResponse({
         demoMode: true,
         spreadsheetUrl: null,
@@ -658,21 +914,39 @@ export async function handleStaticDemoApi(path: string, init?: RequestInit): Pro
           stateName: 'נעול',
         },
         stats,
+        registryCounts: {
+          pendingRequests,
+          pendingAccessQueue,
+        },
       });
     }
     if (method === 'PATCH') {
       const body = JSON.parse(String(init?.body || '{}')) as
         | { type: 'settings'; settings: Partial<BuildingSettings> }
-        | { type: 'resident'; resident: Resident };
+        | { type: 'resident'; resident: Partial<Resident> & { resident_id: string } };
       if (body.type === 'settings') {
         db.settings = { ...db.settings, ...body.settings };
         saveDb(db);
         return jsonResponse({ ok: true, settings: db.settings });
       }
       if (body.type === 'resident') {
-        db.residents.push(body.resident);
+        const idx = db.residents.findIndex((r) => r.resident_id === body.resident.resident_id);
+        const merged =
+          idx >= 0
+            ? { ...db.residents[idx], ...body.resident, updated_at: new Date().toISOString() }
+            : ({
+                occupancy_role: 'owner_resident',
+                clubroom_enabled: true,
+                lease_start_date: '',
+                lease_end_date: '',
+                verified_by: '',
+                updated_at: new Date().toISOString(),
+                ...body.resident,
+              } as Resident);
+        if (idx >= 0) db.residents[idx] = merged;
+        else db.residents.push(merged);
         saveDb(db);
-        return jsonResponse({ ok: true, resident: body.resident });
+        return jsonResponse({ ok: true, resident: merged });
       }
     }
   }
@@ -737,6 +1011,663 @@ export async function handleStaticDemoApi(path: string, init?: RequestInit): Pro
     }
   }
 
+  if (pathname === '/api/portal/summary' && method === 'GET') {
+    const todayStr = new Date().toISOString().slice(0, 10);
+    const nowIso = new Date().toISOString();
+    const todayCount = db.bookings.filter(
+      (b) => (b.status === 'confirmed' || b.status === 'pending') && b.date === todayStr
+    ).length;
+    const mods = getVisiblePortalModules(db.settings, {
+      authenticated: Boolean(current),
+      isAdmin: current?.role === 'admin',
+    });
+    if (!current) {
+      return jsonResponse({
+        authenticated: false,
+        buildingName: db.settings.building_name,
+        announcement: {
+          text: db.settings.hub_announcement_text || '',
+          type: db.settings.hub_announcement_type || 'info',
+        },
+        modules: mods,
+        clubroom: { freeToday: todayCount === 0, todayBookingsCount: todayCount },
+      });
+    }
+    const creds = db.accessCredentials ?? [];
+    const reqs = db.registrationRequests ?? [];
+    const apts = db.apartments ?? [];
+    const apt = apts.find((a) => a.apartment_id === current.apartment) ?? null;
+    const myActive = db.bookings.filter(
+      (b) =>
+        b.resident_id === current.resident_id &&
+        (b.status === 'confirmed' || b.status === 'pending') &&
+        b.end_iso > nowIso
+    );
+    return jsonResponse({
+      authenticated: true,
+      buildingName: db.settings.building_name,
+      announcement: {
+        text: db.settings.hub_announcement_text || '',
+        type: db.settings.hub_announcement_type || 'info',
+      },
+      resident: {
+        resident_id: current.resident_id,
+        full_name: current.full_name,
+        apartment: current.apartment,
+        role: current.role,
+        occupancy_role: current.occupancy_role ?? 'owner_resident',
+        clubroom_enabled: current.clubroom_enabled !== false,
+      },
+      modules: mods,
+      clubroom: {
+        freeToday: todayCount === 0,
+        todayBookingsCount: todayCount,
+        myActiveBookingsCount: myActive.length,
+        nextBookingDate: myActive[0]?.date ?? null,
+      },
+      apartment: {
+        activeParkingPhones: countUniqueQuotaUsage({
+          credentials: creds,
+          apartment: current.apartment,
+          system: 'parking',
+          credentialType: 'gate_phone',
+        }),
+        maxParkingPhones: getApartmentQuotaLimit(apt, db.settings, 'parking', 'gate_phone'),
+        pendingOwnerEndorsements: reqs.filter(
+          (r) =>
+            r.apartment === current.apartment &&
+            r.owner_approval_status === 'pending_owner' &&
+            r.committee_status === 'pending'
+        ).length,
+        myPendingRequests: reqs.filter(
+          (r) => r.apartment === current.apartment && r.committee_status === 'pending'
+        ).length,
+        gatesCount: parseAccessGates(db.settings.access_gates_json).filter(
+          (g) => g.system === 'parking' && g.active
+        ).length,
+      },
+      admin:
+        current.role === 'admin'
+          ? {
+              pendingRequests: reqs.filter((r) => r.committee_status === 'pending').length,
+              pendingProvisioning: creds.filter(
+                (c) => c.status === 'approved_to_provision' || c.status === 'pending_revocation'
+              ).length,
+            }
+          : undefined,
+    });
+  }
+
+  if (pathname === '/api/registry/apartments/public' && method === 'GET') {
+    return jsonResponse({
+      buildingName: db.settings.building_name,
+      apartments: (db.apartments ?? []).map((a) => ({
+        apartment_id: a.apartment_id,
+        entrance: a.entrance,
+        floor: a.floor,
+      })),
+      policy: {
+        allowNonResidentOwnerClubroom: db.settings.allow_non_resident_owner_clubroom,
+        requireProofForOwner: db.settings.require_proof_for_owner,
+        requireProofForTenant: db.settings.require_proof_for_tenant,
+        defaultMaxParkingPhones: db.settings.default_max_parking_phones_per_spot,
+        defaultMaxIntercomPhones: db.settings.default_max_intercom_phones,
+        proofRetentionDays: db.settings.proof_retention_days,
+      },
+    });
+  }
+
+  if (pathname === '/api/registry/otp/request' && method === 'POST') {
+    const body = JSON.parse(String(init?.body || '{}')) as { email?: string };
+    return jsonResponse({
+      ok: true,
+      challengeToken: `static-reg:${(body.email || '').trim().toLowerCase()}`,
+      demoCode: '123456',
+      resendAfterSeconds: 60,
+    });
+  }
+
+  if (pathname === '/api/registry/otp/verify' && method === 'POST') {
+    const body = JSON.parse(String(init?.body || '{}')) as {
+      challengeToken?: string;
+      code?: string;
+    };
+    if (body.code !== '123456') {
+      return jsonResponse({ error: 'קוד ההדגמה הוא 123456.' }, 401);
+    }
+    const email = (body.challengeToken || '').replace(/^static-reg:/, '');
+    return jsonResponse({ ok: true, registrationToken: `static-verified:${email}`, email });
+  }
+
+  if (pathname === '/api/registry/requests' && method === 'POST') {
+    let payload: Record<string, unknown> = {};
+    if (init?.body instanceof FormData) {
+      payload = JSON.parse(String(init.body.get('payload') || '{}'));
+    } else {
+      payload = JSON.parse(String(init?.body || '{}'));
+    }
+    const nowIso = new Date().toISOString();
+    const reqObj: RegistrationRequest = {
+      request_id: `REQ-DEMO-${Date.now().toString(36).toUpperCase()}`,
+      request_type: (payload.request_type as RegistrationRequest['request_type']) || 'new_owner',
+      apartment: String(payload.apartment || ''),
+      applicant_name: String(payload.applicant_name || ''),
+      applicant_email: String(payload.applicant_email || '').toLowerCase(),
+      applicant_phone: normalizeIsraeliPhone(String(payload.applicant_phone || '')) || String(payload.applicant_phone || ''),
+      claimed_role: (payload.claimed_role as RegistrationRequest['claimed_role']) || 'owner_resident',
+      lease_start: String(payload.lease_start || ''),
+      lease_end: String(payload.lease_end || ''),
+      requested_clubroom: Boolean(payload.requested_clubroom),
+      requested_intercom_json: payload.intercom ? JSON.stringify(payload.intercom) : '',
+      requested_parking_json: payload.parking ? JSON.stringify(payload.parking) : '',
+      replaces_credential_ids: '',
+      proof_file_id: '',
+      proof_type: '',
+      owner_approval_status: current ? 'owner_approved' : 'not_required',
+      owner_approved_by: current ? current.resident_id : '',
+      committee_status: 'pending',
+      reviewed_by: '',
+      review_note: '',
+      created_at: nowIso,
+      updated_at: nowIso,
+    };
+    db.registrationRequests = db.registrationRequests ?? [];
+    db.registrationRequests.unshift(reqObj);
+    saveDb(db);
+    return jsonResponse({ ok: true, request: reqObj }, 201);
+  }
+
+  if (pathname === '/api/apartment' && method === 'GET') {
+    if (!current) return jsonResponse({ error: 'יש להתחבר.' }, 401);
+    const apts = db.apartments ?? [];
+    const creds = (db.accessCredentials ?? []).filter(
+      (c) => c.apartment === current.apartment && c.status !== 'revoked' && c.status !== 'rejected'
+    );
+    const reqs = db.registrationRequests ?? [];
+    const apt = apts.find((a) => a.apartment_id === current.apartment) ?? apts[0];
+    const isOwner =
+      current.role === 'admin' ||
+      (current.occupancy_role ?? 'owner_resident') === 'owner_resident' ||
+      current.occupancy_role === 'non_resident_owner';
+    return jsonResponse({
+      activeMembership: {
+        resident_id: current.resident_id,
+        full_name: current.full_name,
+        apartment: current.apartment,
+        occupancy_role: current.occupancy_role ?? 'owner_resident',
+        clubroom_enabled: current.clubroom_enabled !== false,
+        lease_start_date: current.lease_start_date ?? '',
+        lease_end_date: current.lease_end_date ?? '',
+        isOwner,
+      },
+      linkedApartments: [{ apartment: current.apartment, occupancy_role: current.occupancy_role ?? 'owner_resident' }],
+      apartment: apt,
+      gates: {
+        all: parseAccessGates(db.settings.access_gates_json),
+        parking: resolveGatesForApartment(apt, db.settings, 'parking'),
+        intercom: resolveGatesForApartment(apt, db.settings, 'intercom'),
+      },
+      people: db.residents
+        .filter((r) => r.apartment === current.apartment && r.status === 'active')
+        .map((r) => ({
+          resident_id: r.resident_id,
+          full_name: r.full_name,
+          occupancy_role: r.occupancy_role ?? 'owner_resident',
+          clubroom_enabled: r.clubroom_enabled !== false,
+          lease_start_date: r.lease_start_date ?? '',
+          lease_end_date: r.lease_end_date ?? '',
+          email: r.email,
+          phone_e164: r.phone_e164,
+        })),
+      credentials: creds,
+      quotas: {
+        parkingPhones: {
+          used: countUniqueQuotaUsage({
+            credentials: creds,
+            apartment: current.apartment,
+            system: 'parking',
+            credentialType: 'gate_phone',
+          }),
+          limit: getApartmentQuotaLimit(apt, db.settings, 'parking', 'gate_phone'),
+        },
+        parkingPlates: {
+          used: countUniqueQuotaUsage({
+            credentials: creds,
+            apartment: current.apartment,
+            system: 'parking',
+            credentialType: 'license_plate',
+          }),
+          limit: getApartmentQuotaLimit(apt, db.settings, 'parking', 'license_plate'),
+        },
+        intercomPhones: {
+          used: countUniqueQuotaUsage({
+            credentials: creds,
+            apartment: current.apartment,
+            system: 'intercom',
+            credentialType: 'intercom_phone',
+          }),
+          limit: getApartmentQuotaLimit(apt, db.settings, 'intercom', 'intercom_phone'),
+        },
+      },
+      pendingEndorsements: isOwner
+        ? reqs.filter(
+            (r) =>
+              r.apartment === current.apartment &&
+              r.owner_approval_status === 'pending_owner' &&
+              r.committee_status === 'pending'
+          )
+        : [],
+      pendingRequests: reqs.filter(
+        (r) => r.apartment === current.apartment && r.committee_status === 'pending'
+      ),
+    });
+  }
+
+  if (pathname === '/api/apartment/access-requests' && method === 'POST') {
+    if (!current) return jsonResponse({ error: 'יש להתחבר.' }, 401);
+    const body = JSON.parse(String(init?.body || '{}')) as {
+      system: 'parking' | 'intercom';
+      action: 'add' | 'replace' | 'remove';
+      value?: string;
+      label?: string;
+      replacesCredentialId?: string;
+    };
+    db.accessCredentials = db.accessCredentials ?? [];
+    if (body.action === 'remove' && current.role === 'admin') {
+      for (const c of db.accessCredentials) {
+        if (c.credential_id === body.replacesCredentialId) c.status = 'pending_revocation';
+      }
+      saveDb(db);
+      return jsonResponse({ ok: true, revokedCount: 1 }, 201);
+    }
+    const nowIso = new Date().toISOString();
+    const reqObj: RegistrationRequest = {
+      request_id: `REQ-ACC-${Date.now().toString(36).toUpperCase()}`,
+      request_type: 'access_change',
+      apartment: current.apartment,
+      applicant_name: current.full_name,
+      applicant_email: current.email,
+      applicant_phone: current.phone_e164,
+      claimed_role: current.occupancy_role ?? 'owner_resident',
+      lease_start: '',
+      lease_end: '',
+      requested_clubroom: false,
+      requested_intercom_json:
+        body.action !== 'remove' && body.system === 'intercom'
+          ? JSON.stringify({ phones: [body.value || ''] })
+          : '',
+      requested_parking_json:
+        body.action !== 'remove' && body.system === 'parking'
+          ? JSON.stringify({ phones: [{ value: body.value || '', label: body.label || current.full_name }] })
+          : '',
+      replaces_credential_ids: body.replacesCredentialId || '',
+      proof_file_id: '',
+      proof_type: '',
+      owner_approval_status: 'owner_approved',
+      owner_approved_by: current.resident_id,
+      committee_status: 'pending',
+      reviewed_by: '',
+      review_note: '',
+      created_at: nowIso,
+      updated_at: nowIso,
+    };
+    db.registrationRequests = db.registrationRequests ?? [];
+    db.registrationRequests.unshift(reqObj);
+    saveDb(db);
+    return jsonResponse({ ok: true, request: reqObj }, 201);
+  }
+
+  if (pathname === '/api/apartment/move-out' && method === 'POST') {
+    if (!current) return jsonResponse({ error: 'יש להתחבר.' }, 401);
+    const body = JSON.parse(String(init?.body || '{}')) as { resident_id?: string; reason?: string };
+    const target = db.residents.find((r) => r.resident_id === body.resident_id);
+    if (!target) return jsonResponse({ error: 'לא נמצא.' }, 404);
+    if (current.role !== 'admin') {
+      const nowIso = new Date().toISOString();
+      const moveOutReq: RegistrationRequest = {
+        request_id: `REQ-OUT-${Date.now().toString(36).toUpperCase()}`,
+        request_type: 'move_out',
+        apartment: target.apartment,
+        applicant_name: target.full_name,
+        applicant_email: target.email,
+        applicant_phone: target.phone_e164,
+        claimed_role: target.occupancy_role ?? 'tenant',
+        lease_start: target.lease_start_date || '',
+        lease_end: target.lease_end_date || '',
+        requested_clubroom: false,
+        requested_intercom_json: '',
+        requested_parking_json: '',
+        replaces_credential_ids: target.resident_id,
+        proof_file_id: '',
+        proof_type: '',
+        owner_approval_status: 'owner_approved',
+        owner_approved_by: current.resident_id,
+        committee_status: 'pending',
+        reviewed_by: '',
+        review_note: body.reason || 'דיווח סיום שכירות / מעבר דירה',
+        created_at: nowIso,
+        updated_at: nowIso,
+      };
+      db.registrationRequests = db.registrationRequests ?? [];
+      db.registrationRequests.unshift(moveOutReq);
+      saveDb(db);
+      return jsonResponse({ ok: true, mode: 'pending_committee', request: moveOutReq }, 201);
+    }
+    target.status = 'moved_out';
+    target.clubroom_enabled = false;
+    let cancelledBookings = 0;
+    const nowIso = new Date().toISOString();
+    for (const b of db.bookings) {
+      if (b.resident_id === target.resident_id && (b.status === 'confirmed' || b.status === 'pending') && b.end_iso > nowIso) {
+        b.status = 'cancelled';
+        b.nuki_status = 'revoked';
+        cancelledBookings++;
+      }
+    }
+    let queuedRevocations = 0;
+    for (const c of db.accessCredentials ?? []) {
+      if (c.resident_id === target.resident_id && (c.status === 'active' || c.status === 'approved_to_provision')) {
+        c.status = 'pending_revocation';
+        queuedRevocations++;
+      }
+    }
+    saveDb(db);
+    return jsonResponse({
+      ok: true,
+      mode: 'executed',
+      resident: target,
+      cancelledBookings,
+      queuedRevocations,
+    });
+  }
+
+  if (pathname.startsWith('/api/apartment/endorse/') && method === 'POST') {
+    if (!current) return jsonResponse({ error: 'יש להתחבר.' }, 401);
+    const id = pathname.split('/').pop()!;
+    const body = JSON.parse(String(init?.body || '{}')) as { decision?: 'approve' | 'reject' };
+    const reqObj = (db.registrationRequests ?? []).find((r) => r.request_id === id);
+    if (!reqObj) return jsonResponse({ error: 'הבקשה לא נמצאה.' }, 404);
+    const isOwner =
+      current.occupancy_role === 'owner_resident' || current.occupancy_role === 'non_resident_owner';
+    if (!isOwner || current.apartment !== reqObj.apartment) {
+      return jsonResponse({ error: 'רק בעל הדירה הרשום רשאי לאמת בקשת שוכר לדירה זו.' }, 403);
+    }
+    if (reqObj.owner_approval_status !== 'pending_owner' || reqObj.committee_status !== 'pending') {
+      return jsonResponse({ error: 'בקשה זו אינה ממתינה לאימות בעל הדירה.' }, 403);
+    }
+    reqObj.owner_approval_status = body.decision === 'approve' ? 'owner_approved' : 'owner_rejected';
+    reqObj.owner_approved_by = current.resident_id;
+    saveDb(db);
+    return jsonResponse({ ok: true, request: reqObj });
+  }
+
+  if (pathname === '/api/admin/registry' && method === 'GET') {
+    if (!current || current.role !== 'admin') return jsonResponse({ error: 'Forbidden' }, 403);
+    return jsonResponse({
+      gates: parseAccessGates(db.settings.access_gates_json),
+      apartments: db.apartments ?? [],
+      residents: db.residents,
+      requests: db.registrationRequests ?? [],
+      credentials: db.accessCredentials ?? [],
+    });
+  }
+
+  if (pathname.startsWith('/api/admin/requests/') && method === 'PATCH') {
+    if (!current || current.role !== 'admin') return jsonResponse({ error: 'Forbidden' }, 403);
+    const id = pathname.split('/').pop()!;
+    const body = JSON.parse(String(init?.body || '{}')) as { decision?: 'approve' | 'reject' };
+    const reqObj = (db.registrationRequests ?? []).find((r) => r.request_id === id);
+    if (!reqObj) return jsonResponse({ error: 'Not found' }, 404);
+    const nowIso = new Date().toISOString();
+    reqObj.committee_status = body.decision === 'approve' ? 'approved' : 'rejected';
+    reqObj.reviewed_by = current.resident_id;
+    reqObj.updated_at = nowIso;
+
+    let queuedRevocations: number | undefined;
+    let cancelledBookings: number | undefined;
+    const createdCredentials: AccessCredential[] = [];
+
+    if (body.decision === 'approve' && reqObj.request_type === 'move_out') {
+      const target = db.residents.find((r) => r.resident_id === reqObj.replaces_credential_ids);
+      queuedRevocations = 0;
+      cancelledBookings = 0;
+      if (target) {
+        target.status = 'moved_out';
+        target.clubroom_enabled = false;
+        for (const b of db.bookings) {
+          if (b.resident_id === target.resident_id && (b.status === 'confirmed' || b.status === 'pending') && b.end_iso > nowIso) {
+            b.status = 'cancelled';
+            b.nuki_status = 'revoked';
+            cancelledBookings++;
+          }
+        }
+        for (const c of db.accessCredentials ?? []) {
+          if (c.resident_id === target.resident_id && (c.status === 'active' || c.status === 'approved_to_provision')) {
+            c.status = 'pending_revocation';
+            queuedRevocations++;
+          }
+        }
+      }
+    } else if (body.decision === 'approve') {
+      db.accessCredentials = db.accessCredentials ?? [];
+      let savedResident = db.residents.find(
+        (r) =>
+          r.apartment === reqObj.apartment &&
+          r.email.toLowerCase() === reqObj.applicant_email.toLowerCase()
+      );
+      if (reqObj.request_type !== 'access_change') {
+        if (!savedResident) {
+          savedResident = {
+            resident_id: `RES-${Date.now().toString(36).toUpperCase()}`,
+            full_name: reqObj.applicant_name,
+            apartment: reqObj.apartment,
+            email: reqObj.applicant_email,
+            phone_e164: reqObj.applicant_phone,
+            role: 'resident',
+            status: 'active',
+            preferred_channel: 'email',
+            notes: '',
+            occupancy_role: reqObj.claimed_role,
+            clubroom_enabled: reqObj.requested_clubroom,
+            lease_start_date: reqObj.lease_start,
+            lease_end_date: reqObj.lease_end,
+            updated_at: nowIso,
+          };
+          db.residents.push(savedResident);
+        } else {
+          savedResident.status = 'active';
+          savedResident.occupancy_role = reqObj.claimed_role;
+          savedResident.clubroom_enabled = reqObj.requested_clubroom;
+        }
+      }
+
+      if (reqObj.replaces_credential_ids) {
+        const targetCred = db.accessCredentials.find(
+          (c) => c.credential_id === reqObj.replaces_credential_ids && c.apartment === reqObj.apartment
+        );
+        if (targetCred) {
+          for (const c of db.accessCredentials) {
+            if (
+              c.apartment === targetCred.apartment &&
+              c.system === targetCred.system &&
+              c.credential_type === targetCred.credential_type &&
+              c.value === targetCred.value &&
+              (c.status === 'active' || c.status === 'approved_to_provision')
+            ) {
+              c.status = 'pending_revocation';
+            }
+          }
+        }
+      }
+
+      const apt = (db.apartments ?? []).find((a) => a.apartment_id === reqObj.apartment) ?? null;
+      const parkingGates = resolveGatesForApartment(apt, db.settings, 'parking');
+      const intercomGates = resolveGatesForApartment(apt, db.settings, 'intercom');
+      try {
+        const pk = reqObj.requested_parking_json ? JSON.parse(reqObj.requested_parking_json) : {};
+        for (const ph of pk.phones ?? []) {
+          const norm = normalizeIsraeliPhone(ph.value || '');
+          if (!norm) continue;
+          for (const gate of parkingGates) {
+            const cred: AccessCredential = {
+              credential_id: `ACC-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5).toUpperCase()}`,
+              apartment: reqObj.apartment,
+              resident_id: savedResident?.resident_id ?? '',
+              system: 'parking',
+              gate_id: gate.gate_id,
+              credential_type: 'gate_phone',
+              value: norm,
+              label: ph.label || reqObj.applicant_name,
+              parking_spot: apt?.parking_spots || '',
+              status: 'approved_to_provision',
+              external_ref: '',
+              requested_at: nowIso,
+              provisioned_at: '',
+              provisioned_by: '',
+              revoked_at: '',
+              notes: '',
+            };
+            db.accessCredentials.push(cred);
+            createdCredentials.push(cred);
+          }
+        }
+      } catch {
+        /* ignore */
+      }
+      try {
+        const ic = reqObj.requested_intercom_json ? JSON.parse(reqObj.requested_intercom_json) : {};
+        if (intercomGates[0]) {
+          for (const ph of ic.phones ?? []) {
+            const norm = normalizeIsraeliPhone(ph || '');
+            if (!norm) continue;
+            const cred: AccessCredential = {
+              credential_id: `ACC-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5).toUpperCase()}`,
+              apartment: reqObj.apartment,
+              resident_id: savedResident?.resident_id ?? '',
+              system: 'intercom',
+              gate_id: intercomGates[0].gate_id,
+              credential_type: 'intercom_phone',
+              value: norm,
+              label: ic.display_name || reqObj.applicant_name,
+              parking_spot: '',
+              status: 'approved_to_provision',
+              external_ref: '',
+              requested_at: nowIso,
+              provisioned_at: '',
+              provisioned_by: '',
+              revoked_at: '',
+              notes: '',
+            };
+            db.accessCredentials.push(cred);
+            createdCredentials.push(cred);
+          }
+        }
+      } catch {
+        /* ignore */
+      }
+    }
+    saveDb(db);
+    return jsonResponse({
+      ok: true,
+      request: reqObj,
+      createdCredentials,
+      cancelledBookings,
+      queuedRevocations,
+    });
+  }
+
+  if (pathname.startsWith('/api/admin/credentials/') && method === 'PATCH') {
+    if (!current || current.role !== 'admin') return jsonResponse({ error: 'Forbidden' }, 403);
+    const id = pathname.split('/').pop()!;
+    const body = JSON.parse(String(init?.body || '{}')) as { status?: 'active' | 'revoked' };
+    const cred = (db.accessCredentials ?? []).find((c) => c.credential_id === id);
+    if (!cred) return jsonResponse({ error: 'Not found' }, 404);
+    cred.status = body.status || 'active';
+    saveDb(db);
+    return jsonResponse({ ok: true, credential: cred });
+  }
+
+  if (pathname === '/api/admin/palgate/export' && method === 'GET') {
+    if (!current || current.role !== 'admin') return jsonResponse({ error: 'Forbidden' }, 403);
+    const gateId = url.searchParams.get('gateId')?.trim() || '';
+    const scope = url.searchParams.get('scope') || 'pending';
+    const gateMap = new Map(parseAccessGates(db.settings.access_gates_json).map((g) => [g.gate_id, g]));
+    const filtered = (db.accessCredentials ?? []).filter((c) => {
+      if (gateId && c.gate_id !== gateId) return false;
+      if (c.system !== 'parking' || c.credential_type !== 'gate_phone') return false;
+      if (scope === 'pending') return c.status === 'approved_to_provision';
+      return c.status === 'active' || c.status === 'approved_to_provision';
+    });
+    const csv = formatPalGateCsv(filtered, gateMap);
+    return new Response(csv, { status: 200, headers: { 'Content-Type': 'text/csv; charset=utf-8' } });
+  }
+
+  if (pathname === '/api/admin/palgate/drift' && method === 'POST') {
+    if (!current || current.role !== 'admin') return jsonResponse({ error: 'Forbidden' }, 403);
+    const body = JSON.parse(String(init?.body || '{}')) as {
+      action?: string;
+      gateId?: string;
+      csvText?: string;
+      phone?: string;
+      label?: string;
+    };
+    if (body.action === 'queue_ghost') {
+      const cred: AccessCredential = {
+        credential_id: `ACC-GHOST-${Date.now().toString(36)}`,
+        apartment: 'לא משויך',
+        resident_id: '',
+        system: 'parking',
+        gate_id: body.gateId || 'GATE-MAIN',
+        credential_type: 'gate_phone',
+        value: normalizeIsraeliPhone(body.phone || '') || String(body.phone || ''),
+        label: body.label || 'מספר רפאים',
+        parking_spot: '',
+        status: 'pending_revocation',
+        external_ref: 'drift_audit',
+        requested_at: new Date().toISOString(),
+        provisioned_at: '',
+        provisioned_by: '',
+        revoked_at: '',
+        notes: 'זוהה בהשוואת Drift',
+      };
+      db.accessCredentials = db.accessCredentials ?? [];
+      db.accessCredentials.push(cred);
+      saveDb(db);
+      return jsonResponse({ ok: true, credential: cred }, 201);
+    }
+    const rows = parsePalGateExportText(body.csvText || '');
+    const report = computePalGateDrift({
+      gateId: body.gateId || 'GATE-MAIN',
+      palgateRows: rows,
+      credentials: db.accessCredentials ?? [],
+    });
+    return jsonResponse({ ok: true, parsedRowCount: rows.length, report });
+  }
+
+  if (pathname === '/api/admin/apartments/import' && method === 'POST') {
+    if (!current || current.role !== 'admin') return jsonResponse({ error: 'Forbidden' }, 403);
+    const body = JSON.parse(String(init?.body || '{}')) as { apartments?: Apartment[] };
+    db.apartments = db.apartments ?? [];
+    let added = 0;
+    for (const a of body.apartments ?? []) {
+      if (!db.apartments.some((x) => x.apartment_id === a.apartment_id)) {
+        db.apartments.push({
+          ...a,
+          occupancy_status: 'unregistered',
+          max_parking_phones: 2,
+          max_parking_plates: 2,
+          intercom_display_name: '',
+          max_intercom_phones: 2,
+          notes: '',
+          updated_at: new Date().toISOString(),
+        });
+        added++;
+      }
+    }
+    saveDb(db);
+    return jsonResponse({ ok: true, added, updated: 0, total: db.apartments.length });
+  }
+
   if (pathname === '/api/cron/sync') {
     return jsonResponse({
       ok: true,
@@ -746,6 +1677,8 @@ export async function handleStaticDemoApi(path: string, init?: RequestInit): Pro
         overduePhotosFlagged: 0,
         expiredNukiCleanedUp: 0,
         bookingsCompleted: 0,
+        leaseWarningsSent: 0,
+        proofsPurged: 0,
       },
     });
   }

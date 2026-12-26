@@ -3,7 +3,16 @@
 import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
-import { CalendarDays, KeyRound, ShieldCheck, LogIn, LogOut } from 'lucide-react';
+import {
+  Building2,
+  CalendarDays,
+  Home,
+  KeyRound,
+  LogIn,
+  LogOut,
+  ShieldCheck,
+  UserPlus,
+} from 'lucide-react';
 import { apiFetch, assetUrl, IS_STATIC_DEMO } from '@/lib/client/api';
 import { useTexts } from '@/components/TextsContext';
 
@@ -19,6 +28,8 @@ export interface AuthState {
     email: string;
     phone_e164: string;
     role: 'resident' | 'admin';
+    occupancy_role?: string;
+    clubroom_enabled?: boolean;
   };
 }
 
@@ -71,6 +82,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
   const isAdmin = auth.resident?.role === 'admin';
   const isWizard = Boolean(pathname?.includes('/wizard'));
+  const isClubroomActive = Boolean(pathname?.startsWith('/clubroom'));
 
   return (
     <div className="app-shell">
@@ -93,9 +105,12 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               </span>
             </Link>
 
-            <nav className="desktop-nav" aria-label={t('nav.calendar')}>
+            <nav className="desktop-nav" aria-label={t('nav.hub')}>
               <Link href="/" className={`nav-link ${pathname === '/' ? 'active' : ''}`}>
-                <CalendarDays size={16} /> {t('nav.calendar')}
+                <Home size={16} /> {t('nav.hub')}
+              </Link>
+              <Link href="/clubroom" className={`nav-link ${isClubroomActive ? 'active' : ''}`}>
+                <CalendarDays size={16} /> {t('nav.clubroom')}
               </Link>
               <Link
                 href="/bookings"
@@ -103,6 +118,21 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               >
                 <KeyRound size={16} /> {t('nav.bookings')}
               </Link>
+              {auth.authenticated ? (
+                <Link
+                  href="/apartment"
+                  className={`nav-link ${pathname?.startsWith('/apartment') ? 'active' : ''}`}
+                >
+                  <Building2 size={16} /> {t('nav.apartment')}
+                </Link>
+              ) : (
+                <Link
+                  href="/register"
+                  className={`nav-link ${pathname?.startsWith('/register') ? 'active' : ''}`}
+                >
+                  <UserPlus size={16} /> {t('nav.register')}
+                </Link>
+              )}
               {isAdmin && (
                 <Link
                   href="/admin"
@@ -147,19 +177,36 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       <main className="main-container">{children}</main>
 
       {!isWizard && (
-        <nav className="bottom-nav" aria-label={t('nav.calendar')}>
+        <nav className="bottom-nav" aria-label={t('nav.hub')}>
           <div className="bottom-nav-inner">
             <Link href="/" className={`bottom-nav-item ${pathname === '/' ? 'active' : ''}`}>
-              <CalendarDays size={20} />
-              <span>{t('nav.calendar')}</span>
+              <Home size={20} />
+              <span>{t('nav.hub')}</span>
             </Link>
             <Link
-              href="/bookings"
-              className={`bottom-nav-item ${pathname?.startsWith('/bookings') ? 'active' : ''}`}
+              href="/clubroom"
+              className={`bottom-nav-item ${isClubroomActive || pathname?.startsWith('/bookings') ? 'active' : ''}`}
             >
-              <KeyRound size={20} />
-              <span>{t('nav.bookings')}</span>
+              <CalendarDays size={20} />
+              <span>{t('nav.clubroom')}</span>
             </Link>
+            {auth.authenticated ? (
+              <Link
+                href="/apartment"
+                className={`bottom-nav-item ${pathname?.startsWith('/apartment') ? 'active' : ''}`}
+              >
+                <Building2 size={20} />
+                <span>{t('nav.apartment')}</span>
+              </Link>
+            ) : (
+              <Link
+                href="/register"
+                className={`bottom-nav-item ${pathname?.startsWith('/register') ? 'active' : ''}`}
+              >
+                <UserPlus size={20} />
+                <span>{t('nav.register')}</span>
+              </Link>
+            )}
             {isAdmin && (
               <Link
                 href="/admin"

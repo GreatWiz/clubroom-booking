@@ -6,26 +6,35 @@ import {
   HEADERS,
   SHEET_TABS,
   apartmentStatsToRow,
+  apartmentToRow,
   auditToRow,
   bookingToRow,
   checkpointToRow,
+  credentialToRow,
   photoToRow,
+  registrationRequestToRow,
   residentToRow,
+  rowToApartment,
   rowToAudit,
   rowToBooking,
   rowToCheckpoint,
+  rowToCredential,
   rowToPhoto,
+  rowToRegistrationRequest,
   rowToResident,
   rowsToSettings,
   settingsToRows,
 } from '@/lib/sheets/schema';
 import type {
+  AccessCredential,
+  Apartment,
   ApartmentStatsSheetRow,
   AuditLogEntry,
   Booking,
   BuildingSettings,
   InspectionPhoto,
   PhotoCheckpoint,
+  RegistrationRequest,
   Resident,
 } from '@/lib/types';
 
@@ -52,6 +61,8 @@ export class GoogleSheetsRepository implements DataRepository {
   private sheets: sheets_v4.Sheets;
   private spreadsheetId: string;
   private cache = new Map<string, CacheEntry<unknown>>();
+  private knownTabs = new Set<string>();
+  private tabsMetaPromise: Promise<Set<string>> | null = null;
 
   constructor() {
     const cfg = getConfig();
@@ -89,6 +100,64 @@ export class GoogleSheetsRepository implements DataRepository {
     return (res.data.values as string[][] | undefined) ?? [];
   }
 
+  /**
+   * Batch-reads multiple tabs in a single Sheets API call (`spreadsheets.values.batchGet`)
+   * to stay well below the ~60 reads/min service-account quota.
+   */
+  async batchReadTabs(tabs: string[]): Promise<Map<string, string[][]>> {
+    const out = new Map<string, string[][]>();
+    if (tabs.length === 0) return out;
+    const res = await this.sheets.spreadsheets.values.batchGet({
+      spreadsheetId: this.spreadsheetId,
+      ranges: tabs.map((t) => `${t}!A2:Z`),
+    });
+    const ranges = res.data.valueRanges ?? [];
+    tabs.forEach((tab, idx) => {
+      out.set(tab, (ranges[idx]?.values as string[][] | undefined) ?? []);
+    });
+    return out;
+  }
+
+  /**
+   * Primes per-instance caches for multiple known tabs in a single `values.batchGet` call.
+   */
+  async prefetchTabs(tabs: string[]): Promise<void> {
+    const keyForTab = (tab: string): string | null => {
+      switch (tab) {
+        case SHEET_TABS.SETTINGS: return 'settings';
+        case SHEET_TABS.RESIDENTS: return 'residents';
+        case SHEET_TABS.BOOKINGS: return 'bookings';
+        case SHEET_TABS.APARTMENTS: return 'apartments';
+        case SHEET_TABS.ACCESS_CREDENTIALS: return 'access_credentials';
+        case SHEET_TABS.REGISTRATION_REQUESTS: return 'registration_requests';
+        default: return null;
+      }
+    };
+    const missing = tabs.filter((t) => {
+      const k = keyForTab(t);
+      return k && !this.getCached(k);
+    });
+    if (missing.length === 0) return;
+
+    const existing = await this.loadKnownTabs();
+    const readable = missing.filter((t) => existing.has(t));
+    if (readable.length === 0) return;
+
+    try {
+      const batch = await this.batchReadTabs(readable);
+      for (const [tab, rows] of batch.entries()) {
+        if (tab === SHEET_TABS.SETTINGS) this.setCached('settings', rowsToSettings(rows));
+        else if (tab === SHEET_TABS.RESIDENTS) this.setCached('residents', rows.filter((r) => r[0]).map(rowToResident));
+        else if (tab === SHEET_TABS.BOOKINGS) this.setCached('bookings', rows.filter((r) => r[0]).map(rowToBooking));
+        else if (tab === SHEET_TABS.APARTMENTS) this.setCached('apartments', rows.filter((r) => r[0]).map(rowToApartment));
+        else if (tab === SHEET_TABS.ACCESS_CREDENTIALS) this.setCached('access_credentials', rows.filter((r) => r[0]).map(rowToCredential));
+        else if (tab === SHEET_TABS.REGISTRATION_REQUESTS) this.setCached('registration_requests', rows.filter((r) => r[0]).map(rowToRegistrationRequest));
+      }
+    } catch {
+      // Non-fatal: individual list* calls will fall back to standard readTab.
+    }
+  }
+
   async getSettings(): Promise<BuildingSettings> {
     const cached = this.getCached<BuildingSettings>('settings');
     if (cached) return cached;
@@ -116,8 +185,8 @@ export class GoogleSheetsRepository implements DataRepository {
     return merged;
   }
 
-  async listResidents(): Promise<Resident[]> {
-    const cached = this.getCached<Resident[]>('residents');
+  async listResidents(options?: { fresh?: boolean }): Promise<Resident[]> {
+    const cached = options?.fresh ? null : this.getCached<Resident[]>('residents');
     if (cached) return cached;
     const rows = await this.readTab(SHEET_TABS.RESIDENTS);
     const list = rows.filter((r) => r[0]).map(rowToResident);
@@ -130,27 +199,34 @@ export class GoogleSheetsRepository implements DataRepository {
     return list.find((r) => r.resident_id === residentId) ?? null;
   }
 
-  async findResidentByIdentifier(identifier: string): Promise<Resident | null> {
+  async findResidentsByIdentifier(identifier: string): Promise<Resident[]> {
     const normalized = normalizeIdentifier(identifier);
     const list = await this.listResidents();
-    return (
-      list.find((r) => {
-        if (normalized.kind === 'email') {
-          return r.email.toLowerCase() === normalized.value;
-        }
-        return normalizeIdentifier(r.phone_e164).value === normalized.value;
-      }) ?? null
-    );
+    return list.filter((r) => {
+      if (normalized.kind === 'email') {
+        return r.email.toLowerCase() === normalized.value;
+      }
+      return normalizeIdentifier(r.phone_e164).value === normalized.value;
+    });
+  }
+
+  async findResidentByIdentifier(identifier: string): Promise<Resident | null> {
+    const matches = await this.findResidentsByIdentifier(identifier);
+    return matches.find((r) => r.status === 'active') ?? matches[0] ?? null;
   }
 
   async upsertResident(resident: Resident): Promise<Resident> {
     const rows = await this.readTab(SHEET_TABS.RESIDENTS);
     const idx = rows.findIndex((r) => r[0] === resident.resident_id);
-    const serialized = residentToRow(resident);
+    const stamped: Resident = {
+      ...resident,
+      updated_at: resident.updated_at || new Date().toISOString(),
+    };
+    const serialized = residentToRow(stamped);
     if (idx === -1) {
       await this.sheets.spreadsheets.values.append({
         spreadsheetId: this.spreadsheetId,
-        range: `${SHEET_TABS.RESIDENTS}!A:I`,
+        range: `${SHEET_TABS.RESIDENTS}!A:O`,
         valueInputOption: 'RAW',
         requestBody: { values: [serialized] },
       });
@@ -158,13 +234,13 @@ export class GoogleSheetsRepository implements DataRepository {
       const sheetRow = idx + 2;
       await this.sheets.spreadsheets.values.update({
         spreadsheetId: this.spreadsheetId,
-        range: `${SHEET_TABS.RESIDENTS}!A${sheetRow}:I${sheetRow}`,
+        range: `${SHEET_TABS.RESIDENTS}!A${sheetRow}:O${sheetRow}`,
         valueInputOption: 'RAW',
         requestBody: { values: [serialized] },
       });
     }
     this.invalidate('residents');
-    return resident;
+    return stamped;
   }
 
   async listBookings(options?: { fresh?: boolean }): Promise<Booking[]> {
@@ -246,8 +322,8 @@ export class GoogleSheetsRepository implements DataRepository {
     return sorted;
   }
 
-  async listPhotos(bookingId?: string): Promise<InspectionPhoto[]> {
-    let list = this.getCached<InspectionPhoto[]>('photos');
+  async listPhotos(bookingId?: string, options?: { fresh?: boolean }): Promise<InspectionPhoto[]> {
+    let list = options?.fresh ? null : this.getCached<InspectionPhoto[]>('photos');
     if (!list) {
       const rows = await this.readTab(SHEET_TABS.INSPECTION_PHOTOS);
       list = rows.filter((r) => r[0]).map(rowToPhoto);
@@ -367,16 +443,32 @@ export class GoogleSheetsRepository implements DataRepository {
       .reverse();
   }
 
-  private async ensureStatsTab(): Promise<void> {
-    if (this.getCached<boolean>('stats_tab_ready')) return;
-    const meta = await this.sheets.spreadsheets.get({
-      spreadsheetId: this.spreadsheetId,
-      fields: 'sheets.properties.title',
-    });
-    const exists = (meta.data.sheets ?? []).some(
-      (s) => s.properties?.title === SHEET_TABS.APARTMENT_STATS
-    );
-    if (!exists) {
+  private async loadKnownTabs(): Promise<Set<string>> {
+    if (this.knownTabs.size > 0) return this.knownTabs;
+    if (!this.tabsMetaPromise) {
+      this.tabsMetaPromise = this.sheets.spreadsheets
+        .get({
+          spreadsheetId: this.spreadsheetId,
+          fields: 'sheets.properties.title',
+        })
+        .then((meta) => {
+          for (const s of meta.data.sheets ?? []) {
+            if (s.properties?.title) this.knownTabs.add(s.properties.title);
+          }
+          return this.knownTabs;
+        })
+        .finally(() => {
+          this.tabsMetaPromise = null;
+        });
+    }
+    return this.tabsMetaPromise;
+  }
+
+  private async ensureTab(tab: string, headers: readonly string[]): Promise<void> {
+    if (this.knownTabs.has(tab)) return;
+    const existing = await this.loadKnownTabs();
+    if (existing.has(tab)) return;
+    try {
       await this.sheets.spreadsheets.batchUpdate({
         spreadsheetId: this.spreadsheetId,
         requestBody: {
@@ -384,7 +476,7 @@ export class GoogleSheetsRepository implements DataRepository {
             {
               addSheet: {
                 properties: {
-                  title: SHEET_TABS.APARTMENT_STATS,
+                  title: tab,
                   gridProperties: { frozenRowCount: 1 },
                 },
               },
@@ -394,16 +486,20 @@ export class GoogleSheetsRepository implements DataRepository {
       });
       await this.sheets.spreadsheets.values.update({
         spreadsheetId: this.spreadsheetId,
-        range: `${SHEET_TABS.APARTMENT_STATS}!A1:Q1`,
+        range: `${tab}!A1`,
         valueInputOption: 'RAW',
-        requestBody: { values: [[...HEADERS.APARTMENT_STATS]] },
+        requestBody: { values: [[...headers]] },
       });
+    } catch (err) {
+      // Ignore concurrent creation race ("already exists")
+      const msg = err instanceof Error ? err.message : String(err);
+      if (!msg.toLowerCase().includes('already exists')) throw err;
     }
-    this.setCached('stats_tab_ready', true);
+    this.knownTabs.add(tab);
   }
 
   async saveApartmentStats(rows: ApartmentStatsSheetRow[]): Promise<void> {
-    await this.ensureStatsTab();
+    await this.ensureTab(SHEET_TABS.APARTMENT_STATS, HEADERS.APARTMENT_STATS);
     await this.sheets.spreadsheets.values.clear({
       spreadsheetId: this.spreadsheetId,
       range: `${SHEET_TABS.APARTMENT_STATS}!A2:Q`,
@@ -416,6 +512,177 @@ export class GoogleSheetsRepository implements DataRepository {
         requestBody: { values: rows.map(apartmentStatsToRow) },
       });
     }
+  }
+
+  async listApartments(options?: { fresh?: boolean }): Promise<Apartment[]> {
+    const cached = options?.fresh ? null : this.getCached<Apartment[]>('apartments');
+    if (cached) return cached;
+    await this.ensureTab(SHEET_TABS.APARTMENTS, HEADERS.APARTMENTS);
+    const rows = await this.readTab(SHEET_TABS.APARTMENTS);
+    const list = rows.filter((r) => r[0]).map(rowToApartment);
+    this.setCached('apartments', list);
+    return list;
+  }
+
+  async findApartmentById(apartmentId: string): Promise<Apartment | null> {
+    const list = await this.listApartments();
+    return list.find((a) => a.apartment_id === apartmentId) ?? null;
+  }
+
+  async upsertApartment(apartment: Apartment): Promise<Apartment> {
+    await this.ensureTab(SHEET_TABS.APARTMENTS, HEADERS.APARTMENTS);
+    const rows = await this.readTab(SHEET_TABS.APARTMENTS);
+    const idx = rows.findIndex((r) => r[0] === apartment.apartment_id);
+    const updated: Apartment = { ...apartment, updated_at: new Date().toISOString() };
+    const serialized = apartmentToRow(updated);
+    if (idx === -1) {
+      await this.sheets.spreadsheets.values.append({
+        spreadsheetId: this.spreadsheetId,
+        range: `${SHEET_TABS.APARTMENTS}!A:L`,
+        valueInputOption: 'RAW',
+        requestBody: { values: [serialized] },
+      });
+    } else {
+      const sheetRow = idx + 2;
+      await this.sheets.spreadsheets.values.update({
+        spreadsheetId: this.spreadsheetId,
+        range: `${SHEET_TABS.APARTMENTS}!A${sheetRow}:L${sheetRow}`,
+        valueInputOption: 'RAW',
+        requestBody: { values: [serialized] },
+      });
+    }
+    this.invalidate('apartments');
+    return updated;
+  }
+
+  async saveApartments(apartments: Apartment[]): Promise<Apartment[]> {
+    await this.ensureTab(SHEET_TABS.APARTMENTS, HEADERS.APARTMENTS);
+    const now = new Date().toISOString();
+    const stamped = apartments.map((a) => ({ ...a, updated_at: a.updated_at || now }));
+    await this.sheets.spreadsheets.values.clear({
+      spreadsheetId: this.spreadsheetId,
+      range: `${SHEET_TABS.APARTMENTS}!A2:L`,
+    });
+    if (stamped.length > 0) {
+      await this.sheets.spreadsheets.values.update({
+        spreadsheetId: this.spreadsheetId,
+        range: `${SHEET_TABS.APARTMENTS}!A2:L${stamped.length + 1}`,
+        valueInputOption: 'RAW',
+        requestBody: { values: stamped.map(apartmentToRow) },
+      });
+    }
+    this.invalidate('apartments');
+    return stamped;
+  }
+
+  async listAccessCredentials(
+    filter?: {
+      apartment?: string;
+      residentId?: string;
+      gateId?: string;
+    },
+    options?: { fresh?: boolean }
+  ): Promise<AccessCredential[]> {
+    let list = options?.fresh ? null : this.getCached<AccessCredential[]>('access_credentials');
+    if (!list) {
+      await this.ensureTab(SHEET_TABS.ACCESS_CREDENTIALS, HEADERS.ACCESS_CREDENTIALS);
+      const rows = await this.readTab(SHEET_TABS.ACCESS_CREDENTIALS);
+      list = rows.filter((r) => r[0]).map(rowToCredential);
+      this.setCached('access_credentials', list);
+    }
+    if (!filter) return list;
+    return list.filter((c) => {
+      if (filter.apartment && c.apartment !== filter.apartment) return false;
+      if (filter.residentId && c.resident_id !== filter.residentId) return false;
+      if (filter.gateId && c.gate_id !== filter.gateId) return false;
+      return true;
+    });
+  }
+
+  async findAccessCredentialById(credentialId: string): Promise<AccessCredential | null> {
+    const list = await this.listAccessCredentials();
+    return list.find((c) => c.credential_id === credentialId) ?? null;
+  }
+
+  async upsertAccessCredential(credential: AccessCredential): Promise<AccessCredential> {
+    await this.ensureTab(SHEET_TABS.ACCESS_CREDENTIALS, HEADERS.ACCESS_CREDENTIALS);
+    const rows = await this.readTab(SHEET_TABS.ACCESS_CREDENTIALS);
+    const idx = rows.findIndex((r) => r[0] === credential.credential_id);
+    const serialized = credentialToRow(credential);
+    if (idx === -1) {
+      await this.sheets.spreadsheets.values.append({
+        spreadsheetId: this.spreadsheetId,
+        range: `${SHEET_TABS.ACCESS_CREDENTIALS}!A:P`,
+        valueInputOption: 'RAW',
+        requestBody: { values: [serialized] },
+      });
+    } else {
+      const sheetRow = idx + 2;
+      await this.sheets.spreadsheets.values.update({
+        spreadsheetId: this.spreadsheetId,
+        range: `${SHEET_TABS.ACCESS_CREDENTIALS}!A${sheetRow}:P${sheetRow}`,
+        valueInputOption: 'RAW',
+        requestBody: { values: [serialized] },
+      });
+    }
+    this.invalidate('access_credentials');
+    return credential;
+  }
+
+  async appendAccessCredentials(credentials: AccessCredential[]): Promise<AccessCredential[]> {
+    if (credentials.length === 0) return [];
+    await this.ensureTab(SHEET_TABS.ACCESS_CREDENTIALS, HEADERS.ACCESS_CREDENTIALS);
+    await this.sheets.spreadsheets.values.append({
+      spreadsheetId: this.spreadsheetId,
+      range: `${SHEET_TABS.ACCESS_CREDENTIALS}!A:P`,
+      valueInputOption: 'RAW',
+      requestBody: { values: credentials.map(credentialToRow) },
+    });
+    this.invalidate('access_credentials');
+    return credentials;
+  }
+
+  async listRegistrationRequests(options?: { fresh?: boolean }): Promise<RegistrationRequest[]> {
+    const cached = options?.fresh
+      ? null
+      : this.getCached<RegistrationRequest[]>('registration_requests');
+    if (cached) return cached;
+    await this.ensureTab(SHEET_TABS.REGISTRATION_REQUESTS, HEADERS.REGISTRATION_REQUESTS);
+    const rows = await this.readTab(SHEET_TABS.REGISTRATION_REQUESTS);
+    const list = rows.filter((r) => r[0]).map(rowToRegistrationRequest);
+    this.setCached('registration_requests', list);
+    return list;
+  }
+
+  async findRegistrationRequestById(requestId: string): Promise<RegistrationRequest | null> {
+    const list = await this.listRegistrationRequests();
+    return list.find((r) => r.request_id === requestId) ?? null;
+  }
+
+  async upsertRegistrationRequest(request: RegistrationRequest): Promise<RegistrationRequest> {
+    await this.ensureTab(SHEET_TABS.REGISTRATION_REQUESTS, HEADERS.REGISTRATION_REQUESTS);
+    const rows = await this.readTab(SHEET_TABS.REGISTRATION_REQUESTS);
+    const idx = rows.findIndex((r) => r[0] === request.request_id);
+    const updated: RegistrationRequest = { ...request, updated_at: new Date().toISOString() };
+    const serialized = registrationRequestToRow(updated);
+    if (idx === -1) {
+      await this.sheets.spreadsheets.values.append({
+        spreadsheetId: this.spreadsheetId,
+        range: `${SHEET_TABS.REGISTRATION_REQUESTS}!A:V`,
+        valueInputOption: 'RAW',
+        requestBody: { values: [serialized] },
+      });
+    } else {
+      const sheetRow = idx + 2;
+      await this.sheets.spreadsheets.values.update({
+        spreadsheetId: this.spreadsheetId,
+        range: `${SHEET_TABS.REGISTRATION_REQUESTS}!A${sheetRow}:V${sheetRow}`,
+        valueInputOption: 'RAW',
+        requestBody: { values: [serialized] },
+      });
+    }
+    this.invalidate('registration_requests');
+    return updated;
   }
 }
 

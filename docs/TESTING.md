@@ -27,6 +27,10 @@ Current Vitest test files (`tests/`):
 - `tests/helpers/in-memory-repo.ts` — Shared `InMemoryRepo` (`DataRepository` test double) used by service and login-flow tests.
 - `tests/booking-service.test.ts` also contains a **security guards** block: approve/reject only `pending`, approval overlap re-check, cancel state checks, photo upload window, `suspendResidentAccess`.
 - `tests/texts.test.ts` — Externalized text defaults, live override merging, placeholder interpolation.
+- `tests/registry-palgate.test.ts` — Resident Registry, committee-only approval governance, multi-gate PalGate fan-out, quotas, drift audit, proof purge retry, and Club Room photo-ready alerts.
+- `tests/setup-helpers.test.ts` — Setup wizard validation, Service Account JSON parsing, `.env` escaping round-trips, secret hygiene, `findProductionConfigProblems` parity, and Nuki lock discovery.
+- `tests/sheet-init.test.ts` — Shared 11-tab Google Sheet bootstrapper idempotency, 15-col `Residents` seeding, placeholder replacement, and admin apartment seeding.
+- `tests/sheet-archive.test.ts` — Yearly Sheet archive cutoff math, hardware/privacy/dispute holdbacks, redacted SHA-256 backup verification, sanitized `--json` output, fault injection, and idempotency.
 
 ---
 
@@ -45,6 +49,7 @@ npm run test:e2e
 ### E2E Test Specs (`e2e/`)
 - `e2e/resident-booking.spec.ts` — Unauthenticated home check (RTL + `2–24` + active-order rule), OTP login flow (`noa@oakwood.house`), Rules PDF iframe & `GET /api/rules-pdf` verification, checkbox gating, 2h–24h quick-pick duration chips (`24 שעות` overnight), Nuki PIN confirmation, next-day calendar continuation (`המשך מהיום הקודם`), overlap conflict rejection, `/bookings` card inspection, booking cancellation; plus verifying `dana@oakwood.house` (with an ongoing booking) is blocked >2 days out yet allowed to book a free slot within 2 days forward.
 - `e2e/photo-wizard.spec.ts` — Full guided Before (`לפני`) photo upload across all required checkpoints (with resident note) → completion screen → After (`אחרי`) wizard verifying Before-photo reference image loads via `/api/photos/[photoId]` (zero Google Drive UI) → completing all After steps → verifying completion badges on `/bookings`.
+- `e2e/registry-portal.spec.ts` — Building Hub (`/`), Resident Registry (`/register`), My Apartment (`/apartment`), Committee Approvals, and PalGate/Intercom Provisioning Queue.
 - `e2e/security.spec.ts` — Security headers, anonymous admin/cron access denied, OTP response leaks no destination, SVG and spoofed-JPEG uploads rejected, admin cookie can't call cron via GET, admin can't change own role, suspending a resident kills their existing session.
 - `e2e/admin-console.spec.ts` — Committee admin login (`admin@oakwood.house`), Nuki lock health bar, uploading a custom Rules PDF & verifying `GET /api/rules-pdf` serves the uploaded bytes, removing & restoring the PDF, live editing a UI string (`home.title`) in the **טקסטים** tab & verifying it updates `/` immediately, resetting texts to default, inspecting the **סטטיסטיקה ובקרה** tab (KPI cards, per-apartment table, 30d/90d/All switcher, Audit Log), and updating/verifying duration & active-order / 2-day window settings.
 

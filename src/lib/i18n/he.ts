@@ -1,10 +1,17 @@
 import type {
+  AccessCredentialStatus,
+  AccessCredentialType,
   AdminReviewStatus,
+  ApartmentOccupancyStatus,
   BookingStatus,
   CheckpointStage,
+  CommitteeRequestStatus,
   NukiMode,
   NukiStatus,
+  OccupancyRole,
+  OwnerApprovalStatus,
   PhotoCompletionStatus,
+  RegistrationRequestType,
   ResidentRole,
   ResidentStatus,
 } from '@/lib/types';
@@ -61,4 +68,58 @@ export const RESIDENT_STATUS_HE: Record<ResidentStatus, string> = {
   active: 'פעיל',
   pending: 'ממתין',
   suspended: 'מושהה',
+  moved_out: 'עזב/ה',
+};
+
+export const OCCUPANCY_ROLE_HE: Record<OccupancyRole, string> = {
+  owner_resident: 'בעל/ת דירה (גר בדירה)',
+  non_resident_owner: 'בעל/ת דירה (משכיר)',
+  tenant: 'שוכר/ת',
+  household_member: 'בן/בת בית',
+};
+
+export const APARTMENT_OCCUPANCY_HE: Record<ApartmentOccupancyStatus, string> = {
+  owner_occupied: 'בעלים גר',
+  rented: 'מושכרת',
+  vacant: 'ריקה',
+  unregistered: 'טרם נרשמה',
+};
+
+export const CREDENTIAL_STATUS_HE: Record<AccessCredentialStatus, string> = {
+  pending_approval: 'ממתין לאישור',
+  approved_to_provision: 'ממתין לעדכון במערכת',
+  active: 'פעיל',
+  pending_revocation: 'ממתין להסרה',
+  revoked: 'הוסר',
+  rejected: 'נדחה',
+};
+
+export const CREDENTIAL_TYPE_HE: Record<AccessCredentialType, string> = {
+  intercom_phone: 'טלפון אינטרקום',
+  intercom_label: 'שם בפאנל אינטרקום',
+  gate_phone: 'טלפון שער PalGate',
+  license_plate: 'לוחית רישוי',
+  remote_fob: 'שלט / צ׳יפ',
+};
+
+export const REQUEST_TYPE_HE: Record<RegistrationRequestType, string> = {
+  new_owner: 'רישום בעל/ת דירה',
+  new_tenant: 'רישום שוכר/ת',
+  household_member: 'הוספת בן/בת בית',
+  access_change: 'עדכון אינטרקום / חניה',
+  move_out: 'דיווח סיום שכירות / מעבר',
+};
+
+export const OWNER_APPROVAL_HE: Record<OwnerApprovalStatus, string> = {
+  not_required: 'לא נדרש',
+  pending_owner: 'ממתין לאימות בעל הדירה',
+  owner_approved: 'אומת ע״י בעל הדירה (ממתין לוועד)',
+  owner_rejected: 'לא אומת ע״י בעל הדירה',
+};
+
+export const COMMITTEE_STATUS_HE: Record<CommitteeRequestStatus, string> = {
+  pending: 'ממתין לוועד',
+  approved: 'אושר',
+  rejected: 'נדחה',
+  cancelled: 'בוטל',
 };

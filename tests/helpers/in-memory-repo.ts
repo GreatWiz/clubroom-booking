@@ -2,12 +2,15 @@ import type { DataRepository } from '@/lib/sheets/types';
 import {
   DEFAULT_CHECKPOINTS,
   DEFAULT_SETTINGS,
+  type AccessCredential,
+  type Apartment,
   type ApartmentStatsSheetRow,
   type AuditLogEntry,
   type Booking,
   type BuildingSettings,
   type InspectionPhoto,
   type PhotoCheckpoint,
+  type RegistrationRequest,
   type Resident,
 } from '@/lib/types';
 
@@ -25,6 +28,8 @@ export class InMemoryRepo implements DataRepository {
       status: 'active',
       preferred_channel: 'email',
       notes: '',
+      occupancy_role: 'owner_resident',
+      clubroom_enabled: true,
     },
     {
       resident_id: 'RES-001',
@@ -36,6 +41,8 @@ export class InMemoryRepo implements DataRepository {
       status: 'active',
       preferred_channel: 'email',
       notes: '',
+      occupancy_role: 'owner_resident',
+      clubroom_enabled: true,
     },
   ];
   bookings: Booking[] = [];
@@ -43,6 +50,38 @@ export class InMemoryRepo implements DataRepository {
   photos: InspectionPhoto[] = [];
   audit: AuditLogEntry[] = [];
   apartmentStats: ApartmentStatsSheetRow[] = [];
+  apartments: Apartment[] = [
+    {
+      apartment_id: '1A',
+      entrance: 'ראשי',
+      floor: '1',
+      occupancy_status: 'owner_occupied',
+      parking_spots: 'P-1',
+      allowed_gates: ['GATE-MAIN', 'GATE-L1'],
+      max_parking_phones: 2,
+      max_parking_plates: 2,
+      intercom_display_name: 'ועד הבית',
+      max_intercom_phones: 2,
+      notes: '',
+      updated_at: '',
+    },
+    {
+      apartment_id: '4B',
+      entrance: 'ראשי',
+      floor: '2',
+      occupancy_status: 'owner_occupied',
+      parking_spots: 'P-14',
+      allowed_gates: ['GATE-MAIN', 'GATE-L1'],
+      max_parking_phones: 2,
+      max_parking_plates: 2,
+      intercom_display_name: 'כהן',
+      max_intercom_phones: 2,
+      notes: '',
+      updated_at: '',
+    },
+  ];
+  accessCredentials: AccessCredential[] = [];
+  registrationRequests: RegistrationRequest[] = [];
 
   async getSettings() { return this.settings; }
   async updateSettings(p: Partial<BuildingSettings>) {
@@ -51,14 +90,24 @@ export class InMemoryRepo implements DataRepository {
   }
   async listResidents() { return this.residents; }
   async findResidentById(id: string) { return this.residents.find((r) => r.resident_id === id) ?? null; }
+  async findResidentsByIdentifier(id: string) {
+    const trimmed = id.trim().toLowerCase();
+    const digits = trimmed.replace(/[^\d+]/g, '');
+    return this.residents.filter((r) => {
+      if (trimmed.includes('@')) return r.email.toLowerCase() === trimmed;
+      return r.phone_e164.replace(/[^\d+]/g, '') === digits;
+    });
+  }
   async findResidentByIdentifier(id: string) {
-    return this.residents.find((r) => r.email === id.toLowerCase() || r.phone_e164 === id) ?? null;
+    const matches = await this.findResidentsByIdentifier(id);
+    return matches.find((r) => r.status === 'active') ?? matches[0] ?? null;
   }
   async upsertResident(r: Resident) {
-    const idx = this.residents.findIndex((x) => x.resident_id === r.resident_id);
-    if (idx === -1) this.residents.push(r);
-    else this.residents[idx] = r;
-    return r;
+    const stamped = { ...r, updated_at: r.updated_at || new Date().toISOString() };
+    const idx = this.residents.findIndex((x) => x.resident_id === stamped.resident_id);
+    if (idx === -1) this.residents.push(stamped);
+    else this.residents[idx] = stamped;
+    return stamped;
   }
   async listBookings() { return this.bookings; }
   async findBookingById(id: string) { return this.bookings.find((b) => b.booking_id === id) ?? null; }
@@ -100,8 +149,62 @@ export class InMemoryRepo implements DataRepository {
     return this.texts;
   }
   async appendAudit(e: AuditLogEntry) { this.audit.push(e); }
-  async listAuditLogs(limit = 50) { return this.audit.slice(-limit); }
+  async listAuditLogs(limit = 50) { return this.audit.slice(-limit).reverse(); }
   async saveApartmentStats(rows: ApartmentStatsSheetRow[]) {
     this.apartmentStats = rows;
+  }
+
+  async listApartments() { return this.apartments; }
+  async findApartmentById(id: string) {
+    return this.apartments.find((a) => a.apartment_id === id) ?? null;
+  }
+  async upsertApartment(apt: Apartment) {
+    const stamped = { ...apt, updated_at: new Date().toISOString() };
+    const idx = this.apartments.findIndex((a) => a.apartment_id === stamped.apartment_id);
+    if (idx === -1) this.apartments.push(stamped);
+    else this.apartments[idx] = stamped;
+    return stamped;
+  }
+  async saveApartments(apartments: Apartment[]) {
+    this.apartments = apartments;
+    return apartments;
+  }
+
+  async listAccessCredentials(filter?: {
+    apartment?: string;
+    residentId?: string;
+    gateId?: string;
+  }) {
+    return this.accessCredentials.filter((c) => {
+      if (filter?.apartment && c.apartment !== filter.apartment) return false;
+      if (filter?.residentId && c.resident_id !== filter.residentId) return false;
+      if (filter?.gateId && c.gate_id !== filter.gateId) return false;
+      return true;
+    });
+  }
+  async findAccessCredentialById(id: string) {
+    return this.accessCredentials.find((c) => c.credential_id === id) ?? null;
+  }
+  async upsertAccessCredential(cred: AccessCredential) {
+    const idx = this.accessCredentials.findIndex((c) => c.credential_id === cred.credential_id);
+    if (idx === -1) this.accessCredentials.push(cred);
+    else this.accessCredentials[idx] = cred;
+    return cred;
+  }
+  async appendAccessCredentials(creds: AccessCredential[]) {
+    this.accessCredentials.push(...creds);
+    return creds;
+  }
+
+  async listRegistrationRequests() { return this.registrationRequests; }
+  async findRegistrationRequestById(id: string) {
+    return this.registrationRequests.find((r) => r.request_id === id) ?? null;
+  }
+  async upsertRegistrationRequest(req: RegistrationRequest) {
+    const stamped = { ...req, updated_at: new Date().toISOString() };
+    const idx = this.registrationRequests.findIndex((r) => r.request_id === stamped.request_id);
+    if (idx === -1) this.registrationRequests.push(stamped);
+    else this.registrationRequests[idx] = stamped;
+    return stamped;
   }
 }

@@ -12,15 +12,17 @@ npm run dev
 
 Open `http://localhost:3000` and sign in with any pre-seeded demo account (`dana@oakwood.house` or `admin@oakwood.house`).
 
-## 2. Bootstrap Google Sheets (7 Tabs)
+## 2. Bootstrap Google Sheets (11 Tabs)
 
-After creating a Google Cloud Service Account and sharing your Google Sheet + private Drive photo folder with it as **Editor** (see [`docs/DEPLOYMENT.md`](./DEPLOYMENT.md#step-1-google-cloud-google-sheets--private-drive-folder)):
+After creating a Google Cloud Service Account and sharing your Google Sheet + private Drive folder with it as **Editor** (see [`docs/DEPLOYMENT.md`](./DEPLOYMENT.md#step-1-google-cloud-google-sheets--private-drive-folder)):
 
 ```bash
+npm run setup
+# Or, if .env.local already contains GOOGLE_* credentials:
 npm run sheet:init
 ```
 
-This creates and seeds all 7 tabs: `Residents`, `Bookings`, `Settings`, `PhotoCheckpoints`, `InspectionPhotos`, `Texts`, and `AuditLog`.
+This creates and seeds all **11 tabs**: `Residents`, `Apartments`, `AccessCredentials`, `RegistrationRequests`, `Bookings`, `Settings`, `PhotoCheckpoints`, `InspectionPhotos`, `Texts`, `AuditLog`, and `ApartmentStats`.
 
 ## 3. Connect Nuki Smart Lock (Optional)
 
@@ -30,7 +32,8 @@ npm run nuki:list
 
 Copy `smartlockId` into `NUKI_SMARTLOCK_ID` and select `keypad_pin`, `app_invite`, or `disabled` in `/admin`.
 
-## 4. Deploy
+## 4. Deploy & Yearly Maintenance
 
 - **Interactive Preview (Static):** Automatically deploys to GitHub Pages on push to `main` via `.github/workflows/pages.yml`.
-- **Production (\$0/month):** Import the repository in Vercel, add the environment variables from `.env.example` with `DEMO_MODE=false`, and verify `/api/cron/sync` (see [`docs/DEPLOYMENT.md`](./DEPLOYMENT.md#path-c-production-on-vercel-hobby-0month)).
+- **Production (\$0/month):** Import the repository in Vercel, connect free Upstash Redis, add the environment variables from `.env.local` with `DEMO_MODE=false`, and verify `/api/cron/sync` (see [`docs/DEPLOYMENT.md`](./DEPLOYMENT.md#path-c-production-on-vercel-hobby-0month)).
+- **Yearly Sheet Rollover:** Run `npm run sheet:archive` (dry-run by default; pass `--apply` after reviewing) to create a verified redacted backup and prune closed historical rows without changing `GOOGLE_SPREADSHEET_ID`.

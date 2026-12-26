@@ -183,5 +183,32 @@
   "errors.invalidPdf": "הקובץ אינו PDF תקין.",
   "errors.imageTooLarge": "התמונה גדולה מדי (עד 4MB).",
   "errors.pdfTooLarge": "גודל הקובץ חורג מ-5MB.",
-  "errors.selfRoleChange": "לא ניתן לשנות את התפקיד או הסטטוס של עצמך. בקשו מחבר ועד אחר."
+  "errors.selfRoleChange": "לא ניתן לשנות את התפקיד או הסטטוס של עצמך. בקשו מחבר ועד אחר.",
+  "errors.clubroomDisabled": "גישת מועדון הדיירים אינה פעילה עבור חשבון זה (למשל בעל דירה שאינו מתגורר בדירה).",
+
+  "nav.hub": "ראשי",
+  "nav.clubroom": "מועדון",
+  "nav.apartment": "הדירה שלי",
+  "nav.register": "הרשמה",
+
+  "hub.badgeWelcome": "ברוכים הבאים לבניין",
+  "hub.heroTitle": "המרכז הדיגיטלי של {building}",
+  "hub.heroSubtitle": "הזמנת מועדון הדיירים, רישום בעלי דירות ושוכרים, ועדכון גישות לאינטרקום ולשערי החניה (PalGate) במקום אחד.",
+  "hub.ctaRegister": "הרשמה חדשה (בעלים / שוכרים)",
+  "hub.ctaLogin": "כניסה לדיירים רשומים",
+  "hub.noticeTitle": "הודעת ועד הבית",
+  "hub.module.clubroom.title": "מועדון הדיירים",
+  "hub.module.clubroom.desc": "בדיקת זמינות, הזמנת מועדון, קוד כניסה למנעול Nuki ואשף צילומי מסירה.",
+  "hub.module.apartment.title": "הדירה שלי, אינטרקום ו-PalGate",
+  "hub.module.apartment.desc": "ניהול דיירי הדירה, רישום שוכרים, ועדכון טלפונים לאינטרקום ולשערי החניה.",
+  "hub.module.register.title": "הרשמה לדירה וגישות",
+  "hub.module.register.desc": "רישום בעלי דירות ושוכרים לצורך אישור מועדון, אינטרקום ושערי חניה.",
+  "hub.module.admin.title": "לוח ניהול ועד הבית",
+  "hub.module.admin.desc": "אישור דיירים חדשים, תור עדכוני PalGate ואינטרקום, ניהול מועדון וסטטיסטיקות.",
+  "hub.module.maintenance.title": "תקלות ותחזוקה",
+  "hub.module.maintenance.desc": "דיווח ומעקב אחר תקלות ברכוש המשותף.",
+  "hub.module.notices.title": "הודעות ומסמכי בניין",
+  "hub.module.notices.desc": "פרוטוקולים, תקנונים והודעות ועד.",
+  "hub.module.polls.title": "הצבעות וסקרים",
+  "hub.module.polls.desc": "השתתפות בהחלטות בעלי הדירות."
 }

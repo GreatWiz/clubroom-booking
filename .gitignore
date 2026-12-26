@@ -45,3 +45,16 @@ next-env.d.ts
 
 # Local demo sandbox data
 .demo-data/
+
+# Local sheet archive backups (contain resident PII — never commit!)
+.archives/
+backups/
+sheet-archive-*.json
+sheet-archive-*.csv
+
+# Google Service Account / credential key files (never commit!)
+*-service-account*.json
+*credentials*.json
+gcp-*.json
+*.key.json
+

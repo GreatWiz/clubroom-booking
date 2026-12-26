@@ -3,6 +3,8 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getConfig } from '@/lib/config';
 import { getAuthContext } from '@/lib/auth/guards';
 import { runScheduledSync } from '@/lib/bookings/service';
+import { runRegistryLifecycleSync } from '@/lib/registry/service';
+import { withDistributedLock } from '@/lib/security/rate-limit';
 
 function hasValidCronSecret(req: NextRequest): boolean {
   const secret = getConfig().CRON_SECRET;
@@ -29,13 +31,47 @@ function isSameOriginRequest(req: NextRequest): boolean {
   return true;
 }
 
+async function runAllSync() {
+  return withDistributedLock('cron:sync', async () => {
+    const errors: string[] = [];
+    let bookings = {
+      scheduledInvitesIssued: 0,
+      postBookingRemindersSent: 0,
+      overduePhotosFlagged: 0,
+      expiredNukiCleanedUp: 0,
+      bookingsCompleted: 0,
+    };
+    let registry = {
+      leaseWarningsSent: 0,
+      proofsPurged: 0,
+    };
+
+    try {
+      bookings = await runScheduledSync();
+    } catch (err) {
+      errors.push(`bookings: ${err instanceof Error ? err.message : String(err)}`);
+    }
+    try {
+      registry = await runRegistryLifecycleSync();
+    } catch (err) {
+      errors.push(`registry: ${err instanceof Error ? err.message : String(err)}`);
+    }
+
+    return {
+      ok: errors.length === 0,
+      summary: { ...bookings, ...registry },
+      ...(errors.length > 0 ? { errors } : {}),
+    };
+  });
+}
+
 /** Vercel Cron: GET with `Authorization: Bearer $CRON_SECRET` only (no cookie auth on GET — SEC-14). */
 export async function GET(req: NextRequest) {
   if (!hasValidCronSecret(req)) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   }
-  const summary = await runScheduledSync();
-  return NextResponse.json({ ok: true, summary });
+  const result = await runAllSync();
+  return NextResponse.json(result, { status: result.ok ? 200 : 207 });
 }
 
 /** Manual "run sync now" from the committee console: POST + active admin + same origin, or the cron secret. */
@@ -49,6 +85,6 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
     }
   }
-  const summary = await runScheduledSync();
-  return NextResponse.json({ ok: true, summary });
+  const result = await runAllSync();
+  return NextResponse.json(result, { status: result.ok ? 200 : 207 });
 }

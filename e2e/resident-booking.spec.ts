@@ -9,8 +9,8 @@ test.describe('Resident Booking Journey (RTL, OTP, Rules PDF, 2h–24h Overnight
   test('signs in via OTP, previews Rules PDF, books a 24-hour overnight slot, sees next-day continuation, blocks overlap, and cancels', async ({
     page,
   }) => {
-    // 1. Unauthenticated home renders Hebrew RTL with 2–24 hour & 1-active / 2-day rules
-    await page.goto('/');
+    // 1. Unauthenticated clubroom calendar renders Hebrew RTL with 2–24 hour & 1-active / 2-day rules
+    await page.goto('/clubroom');
     await expect(page.locator('html')).toHaveAttribute('dir', 'rtl');
     await expect(page.locator('html')).toHaveAttribute('lang', 'he');
     await expect(page.locator('.info-strip')).toContainText('2–24');
@@ -23,7 +23,8 @@ test.describe('Resident Booking Journey (RTL, OTP, Rules PDF, 2h–24h Overnight
 
     // 2. Passwordless OTP sign-in as resident Noa (Apt 9ד — no ongoing booking)
     await loginViaOtp(page, 'noa@oakwood.house');
-    await expect(page.getByText('דירה 9ד')).toBeVisible();
+    await expect(page.locator('.user-apt', { hasText: 'דירה 9ד' })).toBeVisible();
+    await page.goto('/clubroom');
 
     // 3. Navigate to next month so days 10 and 11 are guaranteed future & empty
     await page.getByRole('button', { name: 'חודש הבא' }).click();
@@ -111,7 +112,8 @@ test.describe('Resident Booking Journey (RTL, OTP, Rules PDF, 2h–24h Overnight
   }) => {
     // Dana (Apt 4ב) already has an ongoing seeded booking tomorrow 18:00–21:00
     await loginViaOtp(page, 'dana@oakwood.house');
-    await expect(page.getByText('דירה 4ב')).toBeVisible();
+    await expect(page.locator('.user-apt', { hasText: 'דירה 4ב' })).toBeVisible();
+    await page.goto('/clubroom');
 
     // Trying to book >2 days forward (next month day 15) is blocked
     await page.getByRole('button', { name: 'חודש הבא' }).click();

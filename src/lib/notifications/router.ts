@@ -239,3 +239,59 @@ export async function sendAdminAlertNotification(
       )
   );
 }
+
+export async function sendAdminPhotosReadyNotification(
+  admins: Resident[],
+  booking: Booking,
+  stage: 'booking' | 'before' | 'after',
+  photoCount: number,
+  settings: BuildingSettings
+): Promise<void> {
+  const appUrl = getConfig().NEXT_PUBLIC_APP_URL;
+  const adminUrl = `${appUrl}/admin?tab=inspections&booking=${encodeURIComponent(booking.booking_id)}`;
+  const timeRange = formatBookingTimeRange(booking);
+  const stageLabel =
+    stage === 'before'
+      ? 'צילומי כניסה (לפני אירוע)'
+      : stage === 'after'
+        ? 'צילומי יציאה (אחרי אירוע)'
+        : 'צילומי הזמנה';
+  const autoNote = !settings.require_admin_approval
+    ? 'הזמנת המועדון מאושרת אוטומטית; הודעה זו נשלחת לצורך בדיקת התמונות בלבד.'
+    : 'הודעה זו נשלחת לצורך בדיקת התמונות בלוח ועד הבית.';
+
+  const subject = `[ועד הבית] ${stageLabel} הועלו לבדיקה — דירה ${booking.apartment} (${booking.date})`;
+  const text = [
+    `שלום ועד הבית,`,
+    ``,
+    `${booking.resident_name} (דירה ${booking.apartment}) השלים/ה העלאת ${stageLabel} (${photoCount} תמונות) עבור הזמנת מועדון הדיירים בתאריך ${booking.date} (${timeRange}).`,
+    `${autoNote}`,
+    adminUrl,
+  ].join('\n');
+
+  const html = wrapPortalPhotoHtml(
+    `${stageLabel} ממתינים לבדיקה`,
+    `<p><strong>${escapeHtml(booking.resident_name)}</strong> (דירה ${escapeHtml(booking.apartment)}) השלים/ה העלאת <strong>${stageLabel}</strong> (${photoCount} תמונות) עבור הזמנת מועדון הדיירים:</p>
+     <p><strong dir="ltr">${escapeHtml(booking.date)}</strong> · <strong dir="ltr">${escapeHtml(timeRange)}</strong></p>
+     <p style="font-size:13.5px;color:#5D6660;">${escapeHtml(autoNote)}</p>
+     <p><a href="${adminUrl}" style="display:inline-block;background:#1E4D3B;color:#FFFFFF;text-decoration:none;padding:11px 18px;border-radius:9px;font-weight:600;">צפייה ובדיקת תמונות בלוח הוועד</a></p>`,
+    settings.building_name
+  );
+
+  await Promise.all(
+    admins
+      .filter((a) => a.email && a.status === 'active')
+      .map((admin) =>
+        sendEmail({
+          to: admin.email,
+          subject,
+          text,
+          html,
+        })
+      )
+  );
+}
+
+function wrapPortalPhotoHtml(title: string, bodyHtml: string, buildingName: string): string {
+  return wrapHtml(title, bodyHtml, buildingName);
+}

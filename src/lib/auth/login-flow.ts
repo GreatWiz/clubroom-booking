@@ -226,6 +226,10 @@ export async function verifyLoginCode(
   }
   const { challenge } = decoded;
   const rid = challenge.rid;
+  if (rid.startsWith('REG:')) {
+    await recordIpFailure();
+    return fail('invalid_code');
+  }
 
   if (limitsOn && (await store.get(`otp:lock:${rid}`))) return fail('locked');
 

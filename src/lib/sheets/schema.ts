@@ -1,19 +1,30 @@
 import type {
+  AccessCredential,
+  AccessCredentialStatus,
+  AccessCredentialType,
+  AccessSystem,
   AdminReviewStatus,
+  Apartment,
+  ApartmentOccupancyStatus,
   ApartmentStatsSheetRow,
   AuditLogEntry,
   Booking,
   BookingStatus,
   BuildingSettings,
   CheckpointStage,
+  CommitteeRequestStatus,
   InspectionPhoto,
   NukiAuthType,
   NukiMode,
   NukiStatus,
+  OccupancyRole,
+  OwnerApprovalStatus,
   PhotoCheckpoint,
   PhotoCompletionStatus,
   PhotoStage,
   PreferredChannel,
+  RegistrationRequest,
+  RegistrationRequestType,
   Resident,
   ResidentRole,
   ResidentStatus,
@@ -29,6 +40,9 @@ export const SHEET_TABS = {
   TEXTS: 'Texts',
   AUDIT_LOG: 'AuditLog',
   APARTMENT_STATS: 'ApartmentStats',
+  APARTMENTS: 'Apartments',
+  ACCESS_CREDENTIALS: 'AccessCredentials',
+  REGISTRATION_REQUESTS: 'RegistrationRequests',
 } as const;
 
 export const HEADERS = {
@@ -42,6 +56,12 @@ export const HEADERS = {
     'status',
     'preferred_channel',
     'notes',
+    'occupancy_role',
+    'clubroom_enabled',
+    'lease_start_date',
+    'lease_end_date',
+    'verified_by',
+    'updated_at',
   ],
   BOOKINGS: [
     'booking_id',
@@ -112,6 +132,62 @@ export const HEADERS = {
     'abuse_flags',
     'updated_at',
   ],
+  APARTMENTS: [
+    'apartment_id',
+    'entrance',
+    'floor',
+    'occupancy_status',
+    'parking_spots',
+    'allowed_gates',
+    'max_parking_phones',
+    'max_parking_plates',
+    'intercom_display_name',
+    'max_intercom_phones',
+    'notes',
+    'updated_at',
+  ],
+  ACCESS_CREDENTIALS: [
+    'credential_id',
+    'apartment',
+    'resident_id',
+    'system',
+    'gate_id',
+    'credential_type',
+    'value',
+    'label',
+    'parking_spot',
+    'status',
+    'external_ref',
+    'requested_at',
+    'provisioned_at',
+    'provisioned_by',
+    'revoked_at',
+    'notes',
+  ],
+  REGISTRATION_REQUESTS: [
+    'request_id',
+    'request_type',
+    'apartment',
+    'applicant_name',
+    'applicant_email',
+    'applicant_phone',
+    'claimed_role',
+    'lease_start',
+    'lease_end',
+    'requested_clubroom',
+    'requested_intercom_json',
+    'requested_parking_json',
+    'replaces_credential_ids',
+    'proof_file_id',
+    'proof_type',
+    'owner_approval_status',
+    'owner_approved_by',
+    'committee_status',
+    'reviewed_by',
+    'review_note',
+    'created_at',
+    'updated_at',
+  ],
 } as const;
 
 const toBool = (v: string | undefined, fallback = false): boolean => {
@@ -125,7 +201,18 @@ const toNum = (v: string | undefined, fallback: number): number => {
   return Number.isFinite(n) ? n : fallback;
 };
 
+const VALID_OCCUPANCY_ROLES: OccupancyRole[] = [
+  'owner_resident',
+  'non_resident_owner',
+  'tenant',
+  'household_member',
+];
+
 export function rowToResident(row: string[]): Resident {
+  const occupancyRole = (
+    VALID_OCCUPANCY_ROLES.includes(row[9] as OccupancyRole) ? row[9] : 'owner_resident'
+  ) as OccupancyRole;
+  const defaultClubroom = occupancyRole !== 'non_resident_owner';
   return {
     resident_id: row[0] ?? '',
     full_name: row[1] ?? '',
@@ -133,17 +220,25 @@ export function rowToResident(row: string[]): Resident {
     email: (row[3] ?? '').trim().toLowerCase(),
     phone_e164: (row[4] ?? '').trim(),
     role: (row[5] === 'admin' ? 'admin' : 'resident') as ResidentRole,
-    status: (['active', 'pending', 'suspended'].includes(row[6] ?? '')
+    status: (['active', 'pending', 'suspended', 'moved_out'].includes(row[6] ?? '')
       ? row[6]
       : 'active') as ResidentStatus,
     preferred_channel: (['email', 'whatsapp', 'both'].includes(row[7] ?? '')
       ? row[7]
       : 'email') as PreferredChannel,
     notes: row[8] ?? '',
+    occupancy_role: occupancyRole,
+    clubroom_enabled: toBool(row[10], defaultClubroom),
+    lease_start_date: row[11] ?? '',
+    lease_end_date: row[12] ?? '',
+    verified_by: row[13] ?? '',
+    updated_at: row[14] ?? '',
   };
 }
 
 export function residentToRow(r: Resident): string[] {
+  const occupancyRole = r.occupancy_role ?? 'owner_resident';
+  const clubroomEnabled = r.clubroom_enabled ?? occupancyRole !== 'non_resident_owner';
   return [
     r.resident_id,
     r.full_name,
@@ -154,6 +249,12 @@ export function residentToRow(r: Resident): string[] {
     r.status,
     r.preferred_channel,
     r.notes,
+    occupancyRole,
+    String(clubroomEnabled),
+    r.lease_start_date ?? '',
+    r.lease_end_date ?? '',
+    r.verified_by ?? '',
+    r.updated_at ?? '',
   ];
 }
 
@@ -274,6 +375,59 @@ export function rowsToSettings(rows: string[][]): BuildingSettings {
     rules_pdf_enabled: toBool(map.get('rules_pdf_enabled'), DEFAULT_SETTINGS.rules_pdf_enabled),
     rules_pdf_file_id: map.get('rules_pdf_file_id') ?? DEFAULT_SETTINGS.rules_pdf_file_id,
     rules_pdf_filename: map.get('rules_pdf_filename') || DEFAULT_SETTINGS.rules_pdf_filename,
+    hub_announcement_text: map.get('hub_announcement_text') ?? DEFAULT_SETTINGS.hub_announcement_text,
+    hub_announcement_type: (map.get('hub_announcement_type') === 'warn' ? 'warn' : 'info') as
+      | 'info'
+      | 'warn',
+    allow_non_resident_owner_clubroom: toBool(
+      map.get('allow_non_resident_owner_clubroom'),
+      DEFAULT_SETTINGS.allow_non_resident_owner_clubroom
+    ),
+    require_proof_for_owner: toBool(
+      map.get('require_proof_for_owner'),
+      DEFAULT_SETTINGS.require_proof_for_owner
+    ),
+    require_proof_for_tenant: toBool(
+      map.get('require_proof_for_tenant'),
+      DEFAULT_SETTINGS.require_proof_for_tenant
+    ),
+    default_max_intercom_phones: toNum(
+      map.get('default_max_intercom_phones'),
+      DEFAULT_SETTINGS.default_max_intercom_phones
+    ),
+    default_max_parking_phones_per_spot: toNum(
+      map.get('default_max_parking_phones_per_spot'),
+      DEFAULT_SETTINGS.default_max_parking_phones_per_spot
+    ),
+    default_max_parking_plates_per_spot: toNum(
+      map.get('default_max_parking_plates_per_spot'),
+      DEFAULT_SETTINGS.default_max_parking_plates_per_spot
+    ),
+    proof_retention_days: toNum(
+      map.get('proof_retention_days'),
+      DEFAULT_SETTINGS.proof_retention_days
+    ),
+    lease_expiry_warning_days: toNum(
+      map.get('lease_expiry_warning_days'),
+      DEFAULT_SETTINGS.lease_expiry_warning_days
+    ),
+    access_gates_json: map.get('access_gates_json') || DEFAULT_SETTINGS.access_gates_json,
+    module_registry_enabled: toBool(
+      map.get('module_registry_enabled'),
+      DEFAULT_SETTINGS.module_registry_enabled
+    ),
+    module_maintenance_enabled: toBool(
+      map.get('module_maintenance_enabled'),
+      DEFAULT_SETTINGS.module_maintenance_enabled
+    ),
+    module_notices_enabled: toBool(
+      map.get('module_notices_enabled'),
+      DEFAULT_SETTINGS.module_notices_enabled
+    ),
+    module_polls_enabled: toBool(
+      map.get('module_polls_enabled'),
+      DEFAULT_SETTINGS.module_polls_enabled
+    ),
   };
 }
 
@@ -301,6 +455,21 @@ export function settingsToRows(s: BuildingSettings): string[][] {
     ['rules_pdf_enabled', String(s.rules_pdf_enabled)],
     ['rules_pdf_file_id', s.rules_pdf_file_id],
     ['rules_pdf_filename', s.rules_pdf_filename],
+    ['hub_announcement_text', s.hub_announcement_text ?? ''],
+    ['hub_announcement_type', s.hub_announcement_type ?? 'info'],
+    ['allow_non_resident_owner_clubroom', String(s.allow_non_resident_owner_clubroom ?? false)],
+    ['require_proof_for_owner', String(s.require_proof_for_owner ?? false)],
+    ['require_proof_for_tenant', String(s.require_proof_for_tenant ?? false)],
+    ['default_max_intercom_phones', String(s.default_max_intercom_phones ?? 2)],
+    ['default_max_parking_phones_per_spot', String(s.default_max_parking_phones_per_spot ?? 2)],
+    ['default_max_parking_plates_per_spot', String(s.default_max_parking_plates_per_spot ?? 2)],
+    ['proof_retention_days', String(s.proof_retention_days ?? 7)],
+    ['lease_expiry_warning_days', String(s.lease_expiry_warning_days ?? 30)],
+    ['access_gates_json', s.access_gates_json || DEFAULT_SETTINGS.access_gates_json],
+    ['module_registry_enabled', String(s.module_registry_enabled ?? true)],
+    ['module_maintenance_enabled', String(s.module_maintenance_enabled ?? false)],
+    ['module_notices_enabled', String(s.module_notices_enabled ?? false)],
+    ['module_polls_enabled', String(s.module_polls_enabled ?? false)],
   ];
 }
 
@@ -397,6 +566,184 @@ export function apartmentStatsToRow(r: ApartmentStatsSheetRow): string[] {
     String(r.overdue_photos),
     String(r.flagged_photos),
     r.abuse_flags,
+    r.updated_at,
+  ];
+}
+
+export function rowToApartment(row: string[]): Apartment {
+  const occ = row[3] ?? '';
+  const occupancy_status = (
+    ['owner_occupied', 'rented', 'vacant', 'unregistered'].includes(occ) ? occ : 'unregistered'
+  ) as ApartmentOccupancyStatus;
+  const allowed_gates = (row[5] ?? '')
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
+  return {
+    apartment_id: (row[0] ?? '').trim(),
+    entrance: row[1] ?? '',
+    floor: row[2] ?? '',
+    occupancy_status,
+    parking_spots: row[4] ?? '',
+    allowed_gates,
+    max_parking_phones: toNum(row[6], DEFAULT_SETTINGS.default_max_parking_phones_per_spot),
+    max_parking_plates: toNum(row[7], DEFAULT_SETTINGS.default_max_parking_plates_per_spot),
+    intercom_display_name: row[8] ?? '',
+    max_intercom_phones: toNum(row[9], DEFAULT_SETTINGS.default_max_intercom_phones),
+    notes: row[10] ?? '',
+    updated_at: row[11] ?? '',
+  };
+}
+
+export function apartmentToRow(a: Apartment): string[] {
+  return [
+    a.apartment_id,
+    a.entrance,
+    a.floor,
+    a.occupancy_status,
+    a.parking_spots,
+    a.allowed_gates.join(','),
+    String(a.max_parking_phones),
+    String(a.max_parking_plates),
+    a.intercom_display_name,
+    String(a.max_intercom_phones),
+    a.notes,
+    a.updated_at,
+  ];
+}
+
+export function rowToCredential(row: string[]): AccessCredential {
+  const sys = row[3] === 'intercom' ? 'intercom' : 'parking';
+  const type = (
+    ['intercom_phone', 'intercom_label', 'gate_phone', 'license_plate', 'remote_fob'].includes(
+      row[5] ?? ''
+    )
+      ? row[5]
+      : sys === 'intercom'
+        ? 'intercom_phone'
+        : 'gate_phone'
+  ) as AccessCredentialType;
+  const status = (
+    [
+      'pending_approval',
+      'approved_to_provision',
+      'active',
+      'pending_revocation',
+      'revoked',
+      'rejected',
+    ].includes(row[9] ?? '')
+      ? row[9]
+      : 'pending_approval'
+  ) as AccessCredentialStatus;
+  return {
+    credential_id: row[0] ?? '',
+    apartment: row[1] ?? '',
+    resident_id: row[2] ?? '',
+    system: sys as AccessSystem,
+    gate_id: row[4] ?? '',
+    credential_type: type,
+    value: row[6] ?? '',
+    label: row[7] ?? '',
+    parking_spot: row[8] ?? '',
+    status,
+    external_ref: row[10] ?? '',
+    requested_at: row[11] ?? '',
+    provisioned_at: row[12] ?? '',
+    provisioned_by: row[13] ?? '',
+    revoked_at: row[14] ?? '',
+    notes: row[15] ?? '',
+  };
+}
+
+export function credentialToRow(c: AccessCredential): string[] {
+  return [
+    c.credential_id,
+    c.apartment,
+    c.resident_id,
+    c.system,
+    c.gate_id,
+    c.credential_type,
+    c.value,
+    c.label,
+    c.parking_spot,
+    c.status,
+    c.external_ref,
+    c.requested_at,
+    c.provisioned_at,
+    c.provisioned_by,
+    c.revoked_at,
+    c.notes,
+  ];
+}
+
+export function rowToRegistrationRequest(row: string[]): RegistrationRequest {
+  const reqType = (
+    ['new_owner', 'new_tenant', 'household_member', 'access_change', 'move_out'].includes(
+      row[1] ?? ''
+    )
+      ? row[1]
+      : 'new_owner'
+  ) as RegistrationRequestType;
+  const claimedRole = (
+    VALID_OCCUPANCY_ROLES.includes(row[6] as OccupancyRole) ? row[6] : 'owner_resident'
+  ) as OccupancyRole;
+  const ownerStatus = (
+    ['not_required', 'pending_owner', 'owner_approved', 'owner_rejected'].includes(row[15] ?? '')
+      ? row[15]
+      : 'not_required'
+  ) as OwnerApprovalStatus;
+  const commStatus = (
+    ['pending', 'approved', 'rejected', 'cancelled'].includes(row[17] ?? '') ? row[17] : 'pending'
+  ) as CommitteeRequestStatus;
+  return {
+    request_id: row[0] ?? '',
+    request_type: reqType,
+    apartment: row[2] ?? '',
+    applicant_name: row[3] ?? '',
+    applicant_email: (row[4] ?? '').trim().toLowerCase(),
+    applicant_phone: (row[5] ?? '').trim(),
+    claimed_role: claimedRole,
+    lease_start: row[7] ?? '',
+    lease_end: row[8] ?? '',
+    requested_clubroom: toBool(row[9], true),
+    requested_intercom_json: row[10] ?? '',
+    requested_parking_json: row[11] ?? '',
+    replaces_credential_ids: row[12] ?? '',
+    proof_file_id: row[13] ?? '',
+    proof_type: row[14] ?? '',
+    owner_approval_status: ownerStatus,
+    owner_approved_by: row[16] ?? '',
+    committee_status: commStatus,
+    reviewed_by: row[18] ?? '',
+    review_note: row[19] ?? '',
+    created_at: row[20] ?? '',
+    updated_at: row[21] ?? '',
+  };
+}
+
+export function registrationRequestToRow(r: RegistrationRequest): string[] {
+  return [
+    r.request_id,
+    r.request_type,
+    r.apartment,
+    r.applicant_name,
+    r.applicant_email,
+    r.applicant_phone,
+    r.claimed_role,
+    r.lease_start,
+    r.lease_end,
+    String(r.requested_clubroom),
+    r.requested_intercom_json,
+    r.requested_parking_json,
+    r.replaces_credential_ids,
+    r.proof_file_id,
+    r.proof_type,
+    r.owner_approval_status,
+    r.owner_approved_by,
+    r.committee_status,
+    r.reviewed_by,
+    r.review_note,
+    r.created_at,
     r.updated_at,
   ];
 }

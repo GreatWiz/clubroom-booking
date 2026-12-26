@@ -45,8 +45,18 @@ import { DEFAULT_TEXTS, TEXT_GROUP_LABELS } from '@/lib/i18n/texts';
 import { formatBookingTimeRange } from '@/lib/bookings/rules';
 import { ABUSE_SIGNAL_LABELS_HE, formatStatsAsCsv } from '@/lib/stats/usage-stats';
 import { useTexts } from '@/components/TextsContext';
+import { AdminRegistrySection } from '@/components/AdminRegistrySection';
 
-type AdminTab = 'overview' | 'stats' | 'inspections' | 'rules_photos' | 'texts' | 'settings';
+type AdminTab =
+  | 'overview'
+  | 'requests'
+  | 'provisioning'
+  | 'directory'
+  | 'stats'
+  | 'inspections'
+  | 'rules_photos'
+  | 'texts'
+  | 'settings';
 type StatsWindow = 'last30d' | 'last90d' | 'allTime';
 
 interface AdminOverviewData {
@@ -60,7 +70,23 @@ interface AdminOverviewData {
   auditLogs: AuditLogEntry[];
   lockHealth: NukiLockHealth;
   stats?: UsageStatsBundle;
+  registryCounts?: {
+    pendingRequests: number;
+    pendingProvisioning: number;
+  };
 }
+
+const VALID_ADMIN_TABS: AdminTab[] = [
+  'overview',
+  'requests',
+  'provisioning',
+  'directory',
+  'stats',
+  'inspections',
+  'rules_photos',
+  'texts',
+  'settings',
+];
 
 export default function AdminDashboardPage() {
   const { t, texts: liveTexts, refreshTexts } = useTexts();
@@ -116,6 +142,13 @@ export default function AdminDashboardPage() {
 
   useEffect(() => {
     const id = setTimeout(() => {
+      if (typeof window !== 'undefined') {
+        const sp = new URLSearchParams(window.location.search);
+        const qTab = sp.get('tab') as AdminTab | null;
+        const qBooking = sp.get('booking');
+        if (qTab && VALID_ADMIN_TABS.includes(qTab)) setTab(qTab);
+        if (qBooking) setSelectedBookingId(qBooking);
+      }
       void load();
     }, 0);
     return () => clearTimeout(id);
@@ -167,9 +200,11 @@ export default function AdminDashboardPage() {
       if (res.ok) {
         const s = json.summary;
         showToast(
-          `הסנכרון הושלם: ${s.scheduledInvitesIssued} הזמנות Nuki, ${s.postBookingRemindersSent} תזכורות יציאה, ${s.overduePhotosFlagged} התראות איחור, ${s.expiredNukiCleanedUp} קודים נוקו.`
+          `הסנכרון הושלם: ${s.scheduledInvitesIssued} הזמנות Nuki, ${s.postBookingRemindersSent} תזכורות יציאה, ${s.overduePhotosFlagged} התראות איחור, ${s.leaseWarningsSent ?? 0} תזכורות שכירות, ${s.proofsPurged ?? 0} אסמכתאות נמחקו.`
         );
         await load();
+      } else {
+        showToast(json.error || 'הרצת הסנכרון נכשלה.');
       }
     } finally {
       setBusy(false);
@@ -431,11 +466,24 @@ export default function AdminDashboardPage() {
         )}
       </div>
 
-      {/* 6 Streamlined Tabs */}
+      {/* Unified Committee Console Tabs (Club Room + Building Registry & PalGate) */}
       <div className="tabs" role="tablist">
         {(
           [
             ['overview', t('admin.tabBookings', { count: pendingBookings.length })],
+            [
+              'requests',
+              (data.registryCounts?.pendingRequests ?? 0) > 0
+                ? `בקשות רישום וגישות (${data.registryCounts!.pendingRequests})`
+                : 'בקשות רישום וגישות',
+            ],
+            [
+              'provisioning',
+              (data.registryCounts?.pendingProvisioning ?? 0) > 0
+                ? `תור PalGate ואינטרקום (${data.registryCounts!.pendingProvisioning})`
+                : 'תור PalGate ואינטרקום',
+            ],
+            ['directory', 'דירות ודיירים'],
             [
               'stats',
               flaggedCount30d > 0
@@ -458,6 +506,11 @@ export default function AdminDashboardPage() {
           </button>
         ))}
       </div>
+
+      {/* REGISTRY & PALGATE TABS */}
+      {(tab === 'requests' || tab === 'provisioning' || tab === 'directory') && (
+        <AdminRegistrySection subTab={tab} onToast={showToast} onChanged={load} />
+      )}
 
       {/* TAB 1: BOOKINGS & APPROVALS */}
       {tab === 'overview' && (

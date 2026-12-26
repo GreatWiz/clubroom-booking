@@ -16,7 +16,7 @@ export async function loginViaOtp(page: Page, identifier: string): Promise<void>
   await page.locator('button[type="submit"]').click();
 
   await page.waitForURL((url) => url.pathname === '/');
-  await expect(page.locator('#open-booking-btn')).toBeVisible();
+  await expect(page.locator('.user-pill')).toBeVisible();
 }
 
 export async function logout(page: Page): Promise<void> {

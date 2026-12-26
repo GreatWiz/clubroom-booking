@@ -28,6 +28,20 @@ const patchSettingsSchema = z.object({
     post_booking_reminder_minutes: z.coerce.number().int().min(-60).max(240).optional(),
     photo_overdue_minutes: z.coerce.number().int().min(30).max(1440).optional(),
     rules_markdown: z.string().max(4000).optional(),
+    hub_announcement_text: z.string().max(400).optional(),
+    hub_announcement_type: z.enum(['info', 'warn']).optional(),
+    allow_non_resident_owner_clubroom: z.boolean().optional(),
+    require_proof_for_owner: z.boolean().optional(),
+    require_proof_for_tenant: z.boolean().optional(),
+    default_max_intercom_phones: z.coerce.number().int().min(0).max(10).optional(),
+    default_max_parking_phones_per_spot: z.coerce.number().int().min(0).max(10).optional(),
+    default_max_parking_plates_per_spot: z.coerce.number().int().min(0).max(10).optional(),
+    proof_retention_days: z.coerce.number().int().min(1).max(90).optional(),
+    lease_expiry_warning_days: z.coerce.number().int().min(1).max(90).optional(),
+    module_registry_enabled: z.boolean().optional(),
+    module_maintenance_enabled: z.boolean().optional(),
+    module_notices_enabled: z.boolean().optional(),
+    module_polls_enabled: z.boolean().optional(),
   }),
 });
 
@@ -40,9 +54,15 @@ const patchResidentSchema = z.object({
     email: z.string().email(),
     phone_e164: z.string().min(6).max(25),
     role: z.enum(['resident', 'admin']),
-    status: z.enum(['active', 'pending', 'suspended']),
+    status: z.enum(['active', 'pending', 'suspended', 'moved_out']),
     preferred_channel: z.enum(['email', 'whatsapp', 'both']).default('email'),
     notes: z.string().max(200).default(''),
+    occupancy_role: z
+      .enum(['owner_resident', 'non_resident_owner', 'tenant', 'household_member'])
+      .optional(),
+    clubroom_enabled: z.boolean().optional(),
+    lease_start_date: z.string().max(20).optional(),
+    lease_end_date: z.string().max(20).optional(),
   }),
 });
 
@@ -51,7 +71,7 @@ export async function GET() {
   if (isErrorResponse(auth)) return auth;
 
   const repo = getRepository();
-  const [settings, residents, bookings, checkpoints, photos, auditLogs, lockHealth] =
+  const [settings, residents, bookings, checkpoints, photos, auditLogs, lockHealth, requests, credentials] =
     await Promise.all([
       repo.getSettings(),
       repo.listResidents(),
@@ -73,6 +93,8 @@ export async function GET() {
           activeAuthCount: 0,
           stateName: `Error: ${String(err)}`,
         })),
+      repo.listRegistrationRequests(),
+      repo.listAccessCredentials(),
     ]);
 
   const sortedBookings = [...bookings].sort((a, b) => b.start_iso.localeCompare(a.start_iso));
@@ -84,20 +106,31 @@ export async function GET() {
     settings,
   });
 
-  return NextResponse.json({
-    demoMode: getConfig().DEMO_MODE,
-    spreadsheetUrl: getConfig().GOOGLE_SPREADSHEET_ID
-      ? `https://docs.google.com/spreadsheets/d/${getConfig().GOOGLE_SPREADSHEET_ID}/edit`
-      : null,
-    settings,
-    residents,
-    bookings: sortedBookings,
-    checkpoints,
-    photos,
-    auditLogs,
-    lockHealth,
-    stats,
-  });
+  const registryCounts = {
+    pendingRequests: requests.filter((r) => r.committee_status === 'pending').length,
+    pendingProvisioning: credentials.filter(
+      (c) => c.status === 'approved_to_provision' || c.status === 'pending_revocation'
+    ).length,
+  };
+
+  return NextResponse.json(
+    {
+      demoMode: getConfig().DEMO_MODE,
+      spreadsheetUrl: getConfig().GOOGLE_SPREADSHEET_ID
+        ? `https://docs.google.com/spreadsheets/d/${getConfig().GOOGLE_SPREADSHEET_ID}/edit`
+        : null,
+      settings,
+      residents,
+      bookings: sortedBookings,
+      checkpoints,
+      photos,
+      auditLogs,
+      lockHealth,
+      stats,
+      registryCounts,
+    },
+    { headers: { 'Cache-Control': 'private, no-store' } }
+  );
 }
 
 export async function PATCH(req: NextRequest) {
@@ -151,9 +184,12 @@ export async function PATCH(req: NextRequest) {
       );
     }
 
-    const saved = await repo.upsertResident(incoming);
+    // Merge with previous record so optional trailing registry columns (J:O) are never silently wiped (P0 #2).
+    const merged = previous ? { ...previous, ...incoming } : incoming;
+    const saved = await repo.upsertResident(merged);
 
-    // Suspending a resident immediately cancels their future bookings and revokes door PINs. SEC-08.
+    // Suspending/deactivating a resident cancels future Club Room bookings, revokes Nuki PINs,
+    // and queues active PalGate/intercom credentials for revocation. SEC-08.
     let revokedBookings = 0;
     if (previous && previous.status === 'active' && saved.status !== 'active') {
       revokedBookings = await suspendResidentAccess(auth.resident, saved.resident_id);

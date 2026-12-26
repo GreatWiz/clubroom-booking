@@ -3,12 +3,15 @@ import path from 'path';
 import { normalizeIdentifier } from '@/lib/auth/otp';
 import type { DataRepository } from '@/lib/sheets/types';
 import type {
+  AccessCredential,
+  Apartment,
   ApartmentStatsSheetRow,
   AuditLogEntry,
   Booking,
   BuildingSettings,
   InspectionPhoto,
   PhotoCheckpoint,
+  RegistrationRequest,
   Resident,
 } from '@/lib/types';
 import { DEFAULT_CHECKPOINTS, DEFAULT_SETTINGS } from '@/lib/types';
@@ -22,10 +25,235 @@ interface DemoStore {
   texts?: Record<string, string>;
   audit: AuditLogEntry[];
   apartmentStats?: ApartmentStatsSheetRow[];
+  apartments?: Apartment[];
+  accessCredentials?: AccessCredential[];
+  registrationRequests?: RegistrationRequest[];
 }
 
 const DEMO_DIR = path.join(process.cwd(), '.demo-data');
 const DEMO_FILE = path.join(DEMO_DIR, 'store.json');
+
+function buildDemoApartments(nowIso: string): Apartment[] {
+  return [
+    {
+      apartment_id: '1א',
+      entrance: 'ראשי',
+      floor: '1',
+      occupancy_status: 'owner_occupied',
+      parking_spots: 'P-1',
+      allowed_gates: ['GATE-MAIN', 'GATE-L1'],
+      max_parking_phones: 2,
+      max_parking_plates: 2,
+      intercom_display_name: 'לוי (ועד)',
+      max_intercom_phones: 2,
+      notes: '',
+      updated_at: nowIso,
+    },
+    {
+      apartment_id: '4ב',
+      entrance: 'ראשי',
+      floor: '2',
+      occupancy_status: 'owner_occupied',
+      parking_spots: 'P-14',
+      allowed_gates: ['GATE-MAIN', 'GATE-L1'],
+      max_parking_phones: 2,
+      max_parking_plates: 2,
+      intercom_display_name: 'משפחת כהן',
+      max_intercom_phones: 2,
+      notes: '',
+      updated_at: nowIso,
+    },
+    {
+      apartment_id: '7ג',
+      entrance: 'ראשי',
+      floor: '3',
+      occupancy_status: 'rented',
+      parking_spots: 'P-21',
+      allowed_gates: ['GATE-MAIN', 'GATE-L2'],
+      max_parking_phones: 2,
+      max_parking_plates: 2,
+      intercom_display_name: 'שפירא',
+      max_intercom_phones: 2,
+      notes: 'מושכרת לעומר שפירא',
+      updated_at: nowIso,
+    },
+    {
+      apartment_id: '9ד',
+      entrance: 'ראשי',
+      floor: '4',
+      occupancy_status: 'owner_occupied',
+      parking_spots: 'P-24',
+      allowed_gates: ['GATE-MAIN', 'GATE-L2'],
+      max_parking_phones: 2,
+      max_parking_plates: 2,
+      intercom_display_name: 'ברק',
+      max_intercom_phones: 2,
+      notes: '',
+      updated_at: nowIso,
+    },
+    {
+      apartment_id: '12',
+      entrance: 'ראשי',
+      floor: '5',
+      occupancy_status: 'unregistered',
+      parking_spots: 'P-28',
+      allowed_gates: ['GATE-MAIN', 'GATE-L1'],
+      max_parking_phones: 2,
+      max_parking_plates: 2,
+      intercom_display_name: '',
+      max_intercom_phones: 2,
+      notes: '',
+      updated_at: nowIso,
+    },
+  ];
+}
+
+function buildDemoCredentials(nowIso: string): AccessCredential[] {
+  return [
+    {
+      credential_id: 'ACC-DEMO-1',
+      apartment: '4ב',
+      resident_id: 'RES-001',
+      system: 'parking',
+      gate_id: 'GATE-MAIN',
+      credential_type: 'gate_phone',
+      value: '+972502222222',
+      label: 'דנה כהן',
+      parking_spot: 'P-14',
+      status: 'active',
+      external_ref: '',
+      requested_at: nowIso,
+      provisioned_at: nowIso,
+      provisioned_by: 'RES-ADMIN',
+      revoked_at: '',
+      notes: '',
+    },
+    {
+      credential_id: 'ACC-DEMO-2',
+      apartment: '4ב',
+      resident_id: 'RES-001',
+      system: 'parking',
+      gate_id: 'GATE-L1',
+      credential_type: 'gate_phone',
+      value: '+972502222222',
+      label: 'דנה כהן',
+      parking_spot: 'P-14',
+      status: 'active',
+      external_ref: '',
+      requested_at: nowIso,
+      provisioned_at: nowIso,
+      provisioned_by: 'RES-ADMIN',
+      revoked_at: '',
+      notes: '',
+    },
+    {
+      credential_id: 'ACC-DEMO-3',
+      apartment: '4ב',
+      resident_id: 'RES-001',
+      system: 'intercom',
+      gate_id: 'INTERCOM-MAIN',
+      credential_type: 'intercom_phone',
+      value: '+972502222222',
+      label: 'משפחת כהן',
+      parking_spot: '',
+      status: 'active',
+      external_ref: '',
+      requested_at: nowIso,
+      provisioned_at: nowIso,
+      provisioned_by: 'RES-ADMIN',
+      revoked_at: '',
+      notes: '',
+    },
+    {
+      credential_id: 'ACC-DEMO-4',
+      apartment: '7ג',
+      resident_id: 'RES-002',
+      system: 'parking',
+      gate_id: 'GATE-MAIN',
+      credential_type: 'gate_phone',
+      value: '+972503333333',
+      label: 'עומר שפירא',
+      parking_spot: 'P-21',
+      status: 'approved_to_provision',
+      external_ref: '',
+      requested_at: nowIso,
+      provisioned_at: '',
+      provisioned_by: '',
+      revoked_at: '',
+      notes: '',
+    },
+    {
+      credential_id: 'ACC-DEMO-5',
+      apartment: '7ג',
+      resident_id: 'RES-002',
+      system: 'parking',
+      gate_id: 'GATE-L2',
+      credential_type: 'gate_phone',
+      value: '+972503333333',
+      label: 'עומר שפירא',
+      parking_spot: 'P-21',
+      status: 'approved_to_provision',
+      external_ref: '',
+      requested_at: nowIso,
+      provisioned_at: '',
+      provisioned_by: '',
+      revoked_at: '',
+      notes: '',
+    },
+    {
+      credential_id: 'ACC-DEMO-OLD',
+      apartment: '7ג',
+      resident_id: 'RES-EX-7',
+      system: 'parking',
+      gate_id: 'GATE-L2',
+      credential_type: 'gate_phone',
+      value: '+972526665544',
+      label: 'גיא מזרחי (שוכר קודם)',
+      parking_spot: 'P-21',
+      status: 'pending_revocation',
+      external_ref: '',
+      requested_at: nowIso,
+      provisioned_at: nowIso,
+      provisioned_by: 'RES-ADMIN',
+      revoked_at: '',
+      notes: 'סיום שכירות — יש להסיר מ-PalGate',
+    },
+  ];
+}
+
+function buildDemoRequests(nowIso: string): RegistrationRequest[] {
+  return [
+    {
+      request_id: 'REQ-DEMO-101',
+      request_type: 'new_owner',
+      apartment: '12',
+      applicant_name: 'איתן מור',
+      applicant_email: 'eitan@oakwood.house',
+      applicant_phone: '+972547778899',
+      claimed_role: 'owner_resident',
+      lease_start: '',
+      lease_end: '',
+      requested_clubroom: true,
+      requested_intercom_json: JSON.stringify({
+        display_name: 'משפחת מור',
+        phones: ['+972547778899'],
+      }),
+      requested_parking_json: JSON.stringify({
+        phones: [{ value: '+972547778899', label: 'איתן מור' }],
+      }),
+      replaces_credential_ids: '',
+      proof_file_id: '',
+      proof_type: '',
+      owner_approval_status: 'not_required',
+      owner_approved_by: '',
+      committee_status: 'pending',
+      reviewed_by: '',
+      review_note: '',
+      created_at: nowIso,
+      updated_at: nowIso,
+    },
+  ];
+}
 
 function buildInitialDemoStore(): DemoStore {
   const today = new Date();
@@ -34,6 +262,7 @@ function buildInitialDemoStore(): DemoStore {
   const nextWeek = new Date(today.getTime() + 4 * 24 * 60 * 60 * 1000);
   const tenDaysAgo = new Date(today.getTime() - 10 * 24 * 60 * 60 * 1000);
   const fiveDaysAgo = new Date(today.getTime() - 5 * 24 * 60 * 60 * 1000);
+  const nextYear = new Date(today.getTime() + 240 * 24 * 60 * 60 * 1000);
 
   const tomorrowDate = formatDate(tomorrow);
   const nextWeekDate = formatDate(nextWeek);
@@ -42,7 +271,11 @@ function buildInitialDemoStore(): DemoStore {
   const nowIso = today.toISOString();
 
   return {
-    settings: { ...DEFAULT_SETTINGS },
+    settings: {
+      ...DEFAULT_SETTINGS,
+      hub_announcement_text:
+        'מעדכנים את רשימת הטלפונים בשערי החניה (PalGate) — נא לוודא שפרטי הדירה מעודכנים תחת ״הדירה שלי״.',
+    },
     residents: [
       {
         resident_id: 'RES-ADMIN',
@@ -54,6 +287,9 @@ function buildInitialDemoStore(): DemoStore {
         status: 'active',
         preferred_channel: 'email',
         notes: 'יו"ר ועד הבית',
+        occupancy_role: 'owner_resident',
+        clubroom_enabled: true,
+        updated_at: nowIso,
       },
       {
         resident_id: 'RES-001',
@@ -65,6 +301,9 @@ function buildInitialDemoStore(): DemoStore {
         status: 'active',
         preferred_channel: 'email',
         notes: 'בעלת דירה',
+        occupancy_role: 'owner_resident',
+        clubroom_enabled: true,
+        updated_at: nowIso,
       },
       {
         resident_id: 'RES-002',
@@ -76,6 +315,26 @@ function buildInitialDemoStore(): DemoStore {
         status: 'active',
         preferred_channel: 'email',
         notes: 'שוכר',
+        occupancy_role: 'tenant',
+        clubroom_enabled: true,
+        lease_start_date: formatDate(tenDaysAgo),
+        lease_end_date: formatDate(nextYear),
+        verified_by: 'owner:RES-OWNER-7',
+        updated_at: nowIso,
+      },
+      {
+        resident_id: 'RES-OWNER-7',
+        full_name: 'אבי גולד',
+        apartment: '7ג',
+        email: 'avi.owner@oakwood.house',
+        phone_e164: '+972505555555',
+        role: 'resident',
+        status: 'active',
+        preferred_channel: 'email',
+        notes: 'בעל דירה (משכיר)',
+        occupancy_role: 'non_resident_owner',
+        clubroom_enabled: false,
+        updated_at: nowIso,
       },
       {
         resident_id: 'RES-003',
@@ -87,6 +346,9 @@ function buildInitialDemoStore(): DemoStore {
         status: 'active',
         preferred_channel: 'email',
         notes: 'בעלת דירה',
+        occupancy_role: 'owner_resident',
+        clubroom_enabled: true,
+        updated_at: nowIso,
       },
     ],
     bookings: [
@@ -203,6 +465,9 @@ function buildInitialDemoStore(): DemoStore {
         details: 'Initialized local demo dataset',
       },
     ],
+    apartments: buildDemoApartments(nowIso),
+    accessCredentials: buildDemoCredentials(nowIso),
+    registrationRequests: buildDemoRequests(nowIso),
   };
 }
 
@@ -214,7 +479,39 @@ export class DemoFileRepository implements DataRepository {
       return initial;
     }
     try {
-      return JSON.parse(fs.readFileSync(DEMO_FILE, 'utf8')) as DemoStore;
+      const parsed = JSON.parse(fs.readFileSync(DEMO_FILE, 'utf8')) as DemoStore;
+      let dirty = false;
+      const nowIso = new Date().toISOString();
+      if (!parsed.settings || parsed.settings.access_gates_json === undefined) {
+        parsed.settings = { ...DEFAULT_SETTINGS, ...(parsed.settings ?? {}) };
+        dirty = true;
+      }
+      if (Array.isArray(parsed.residents)) {
+        for (const r of parsed.residents) {
+          if (!r.occupancy_role) {
+            r.occupancy_role = 'owner_resident';
+            dirty = true;
+          }
+          if (r.clubroom_enabled === undefined) {
+            r.clubroom_enabled = r.occupancy_role !== 'non_resident_owner';
+            dirty = true;
+          }
+        }
+      }
+      if (!parsed.apartments) {
+        parsed.apartments = buildDemoApartments(nowIso);
+        dirty = true;
+      }
+      if (!parsed.accessCredentials) {
+        parsed.accessCredentials = buildDemoCredentials(nowIso);
+        dirty = true;
+      }
+      if (!parsed.registrationRequests) {
+        parsed.registrationRequests = buildDemoRequests(nowIso);
+        dirty = true;
+      }
+      if (dirty) this.save(parsed);
+      return parsed;
     } catch {
       const initial = buildInitialDemoStore();
       this.save(initial);
@@ -248,16 +545,19 @@ export class DemoFileRepository implements DataRepository {
     return this.load().residents.find((r) => r.resident_id === residentId) ?? null;
   }
 
-  async findResidentByIdentifier(identifier: string): Promise<Resident | null> {
+  async findResidentsByIdentifier(identifier: string): Promise<Resident[]> {
     const normalized = normalizeIdentifier(identifier);
-    return (
-      this.load().residents.find((r) => {
-        if (normalized.kind === 'email') {
-          return r.email.toLowerCase() === normalized.value;
-        }
-        return normalizeIdentifier(r.phone_e164).value === normalized.value;
-      }) ?? null
-    );
+    return this.load().residents.filter((r) => {
+      if (normalized.kind === 'email') {
+        return r.email.toLowerCase() === normalized.value;
+      }
+      return normalizeIdentifier(r.phone_e164).value === normalized.value;
+    });
+  }
+
+  async findResidentByIdentifier(identifier: string): Promise<Resident | null> {
+    const matches = await this.findResidentsByIdentifier(identifier);
+    return matches.find((r) => r.status === 'active') ?? matches[0] ?? null;
   }
 
   async upsertResident(resident: Resident): Promise<Resident> {
@@ -371,5 +671,95 @@ export class DemoFileRepository implements DataRepository {
     const store = this.load();
     store.apartmentStats = rows;
     this.save(store);
+  }
+
+  async listApartments(): Promise<Apartment[]> {
+    return this.load().apartments ?? [];
+  }
+
+  async findApartmentById(apartmentId: string): Promise<Apartment | null> {
+    return (this.load().apartments ?? []).find((a) => a.apartment_id === apartmentId) ?? null;
+  }
+
+  async upsertApartment(apartment: Apartment): Promise<Apartment> {
+    const store = this.load();
+    store.apartments = store.apartments ?? [];
+    const updated: Apartment = { ...apartment, updated_at: new Date().toISOString() };
+    const idx = store.apartments.findIndex((a) => a.apartment_id === apartment.apartment_id);
+    if (idx === -1) store.apartments.push(updated);
+    else store.apartments[idx] = updated;
+    this.save(store);
+    return updated;
+  }
+
+  async saveApartments(apartments: Apartment[]): Promise<Apartment[]> {
+    const store = this.load();
+    const now = new Date().toISOString();
+    store.apartments = apartments.map((a) => ({ ...a, updated_at: a.updated_at || now }));
+    this.save(store);
+    return store.apartments;
+  }
+
+  async listAccessCredentials(filter?: {
+    apartment?: string;
+    residentId?: string;
+    gateId?: string;
+  }): Promise<AccessCredential[]> {
+    const all = this.load().accessCredentials ?? [];
+    if (!filter) return all;
+    return all.filter((c) => {
+      if (filter.apartment && c.apartment !== filter.apartment) return false;
+      if (filter.residentId && c.resident_id !== filter.residentId) return false;
+      if (filter.gateId && c.gate_id !== filter.gateId) return false;
+      return true;
+    });
+  }
+
+  async findAccessCredentialById(credentialId: string): Promise<AccessCredential | null> {
+    return (
+      (this.load().accessCredentials ?? []).find((c) => c.credential_id === credentialId) ?? null
+    );
+  }
+
+  async upsertAccessCredential(credential: AccessCredential): Promise<AccessCredential> {
+    const store = this.load();
+    store.accessCredentials = store.accessCredentials ?? [];
+    const idx = store.accessCredentials.findIndex(
+      (c) => c.credential_id === credential.credential_id
+    );
+    if (idx === -1) store.accessCredentials.push(credential);
+    else store.accessCredentials[idx] = credential;
+    this.save(store);
+    return credential;
+  }
+
+  async appendAccessCredentials(credentials: AccessCredential[]): Promise<AccessCredential[]> {
+    if (credentials.length === 0) return [];
+    const store = this.load();
+    store.accessCredentials = store.accessCredentials ?? [];
+    store.accessCredentials.push(...credentials);
+    this.save(store);
+    return credentials;
+  }
+
+  async listRegistrationRequests(): Promise<RegistrationRequest[]> {
+    return this.load().registrationRequests ?? [];
+  }
+
+  async findRegistrationRequestById(requestId: string): Promise<RegistrationRequest | null> {
+    return (
+      (this.load().registrationRequests ?? []).find((r) => r.request_id === requestId) ?? null
+    );
+  }
+
+  async upsertRegistrationRequest(request: RegistrationRequest): Promise<RegistrationRequest> {
+    const store = this.load();
+    store.registrationRequests = store.registrationRequests ?? [];
+    const updated: RegistrationRequest = { ...request, updated_at: new Date().toISOString() };
+    const idx = store.registrationRequests.findIndex((r) => r.request_id === request.request_id);
+    if (idx === -1) store.registrationRequests.push(updated);
+    else store.registrationRequests[idx] = updated;
+    this.save(store);
+    return updated;
   }
 }

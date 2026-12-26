@@ -25,6 +25,11 @@ export async function GET() {
     });
   }
 
+  const clubroomEnabled =
+    resident.role === 'admin' ||
+    resident.clubroom_enabled !== false ||
+    (resident.occupancy_role === 'non_resident_owner' && settings.allow_non_resident_owner_clubroom);
+
   return NextResponse.json({
     authenticated: true,
     demoMode: getConfig().DEMO_MODE,
@@ -36,6 +41,8 @@ export async function GET() {
       email: resident.email,
       phone_e164: resident.phone_e164,
       role: resident.role,
+      occupancy_role: resident.occupancy_role ?? 'owner_resident',
+      clubroom_enabled: clubroomEnabled,
     },
   });
 }

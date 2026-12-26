@@ -1,10 +1,13 @@
 import type {
+  AccessCredential,
+  Apartment,
   ApartmentStatsSheetRow,
   AuditLogEntry,
   Booking,
   BuildingSettings,
   InspectionPhoto,
   PhotoCheckpoint,
+  RegistrationRequest,
   Resident,
 } from '@/lib/types';
 
@@ -12,9 +15,10 @@ export interface DataRepository {
   getSettings(): Promise<BuildingSettings>;
   updateSettings(partial: Partial<BuildingSettings>): Promise<BuildingSettings>;
 
-  listResidents(): Promise<Resident[]>;
+  listResidents(options?: { fresh?: boolean }): Promise<Resident[]>;
   findResidentById(residentId: string): Promise<Resident | null>;
   findResidentByIdentifier(identifier: string): Promise<Resident | null>;
+  findResidentsByIdentifier?(identifier: string): Promise<Resident[]>;
   upsertResident(resident: Resident): Promise<Resident>;
 
   /** `fresh: true` bypasses any per-instance cache (used inside the booking critical section). */
@@ -26,7 +30,7 @@ export interface DataRepository {
   listCheckpoints(): Promise<PhotoCheckpoint[]>;
   saveCheckpoints(checkpoints: PhotoCheckpoint[]): Promise<PhotoCheckpoint[]>;
 
-  listPhotos(bookingId?: string): Promise<InspectionPhoto[]>;
+  listPhotos(bookingId?: string, options?: { fresh?: boolean }): Promise<InspectionPhoto[]>;
   findPhotoById(photoId: string): Promise<InspectionPhoto | null>;
   upsertPhoto(photo: InspectionPhoto): Promise<InspectionPhoto>;
   updatePhotoReview(
@@ -41,4 +45,29 @@ export interface DataRepository {
   listAuditLogs(limit?: number): Promise<AuditLogEntry[]>;
 
   saveApartmentStats(rows: ApartmentStatsSheetRow[]): Promise<void>;
+
+  // Building Registry & Access Credentials
+  listApartments(options?: { fresh?: boolean }): Promise<Apartment[]>;
+  findApartmentById(apartmentId: string): Promise<Apartment | null>;
+  upsertApartment(apartment: Apartment): Promise<Apartment>;
+  saveApartments(apartments: Apartment[]): Promise<Apartment[]>;
+
+  listAccessCredentials(
+    filter?: {
+      apartment?: string;
+      residentId?: string;
+      gateId?: string;
+    },
+    options?: { fresh?: boolean }
+  ): Promise<AccessCredential[]>;
+  findAccessCredentialById(credentialId: string): Promise<AccessCredential | null>;
+  upsertAccessCredential(credential: AccessCredential): Promise<AccessCredential>;
+  appendAccessCredentials?(credentials: AccessCredential[]): Promise<AccessCredential[]>;
+
+  listRegistrationRequests(options?: { fresh?: boolean }): Promise<RegistrationRequest[]>;
+  findRegistrationRequestById(requestId: string): Promise<RegistrationRequest | null>;
+  upsertRegistrationRequest(request: RegistrationRequest): Promise<RegistrationRequest>;
+
+  /** Optional single-call batch prefetch for Google Sheets quota optimization. */
+  prefetchTabs?(tabs: string[]): Promise<void>;
 }
