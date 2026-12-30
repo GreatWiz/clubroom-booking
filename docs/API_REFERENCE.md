@@ -23,11 +23,21 @@ All backend routes live under `src/app/api/**`. Every client component calls the
 
 | Method & Path | Auth | Request | Response |
 | :--- | :--- | :--- | :--- |
-| `GET /api/bookings` | Public (enriched if signed in) | — | `{ settings, calendar: PublicCalendarEvent[], myBookings: Booking[], checkpoints: PhotoCheckpoint[] }` |
-| `POST /api/bookings` | Resident (max 5 created/day) | `{ date, end_date?, start_time, end_time, event_title?, guests_count, accepted_rules }` | `201 { ok: true, booking }` or `400`/`409 { error }` (localized Hebrew message) |
-| `PATCH /api/bookings/[id]` | Admin | `{ action: 'approve' \| 'reject', admin_notes? }` | `200 { ok: true, booking }` (only `pending` bookings; approve re-checks overlap with confirmed bookings and provisions Nuki key) |
+| `GET /api/bookings` | Public (enriched if signed in) | — | `{ settings, calendar: PublicCalendarEvent[], myBookings: Booking[], activeResources: PublicResourceLoanEvent[], myResourceLoans: ResourceLoan[], checkpoints: PhotoCheckpoint[] }` (`Cache-Control: private, no-store`) |
+| `POST /api/bookings` | Resident (max 5 created/day) | `{ date, end_date?, start_time, end_time, event_title?, guests_count, accepted_rules }` | `201 { ok: true, booking }` or `400`/`409 { error }` (localized Hebrew message; automatically revokes colliding neighbor resource Nuki PINs) |
+| `PATCH /api/bookings/[id]` | Admin | `{ action: 'approve' \| 'reject', admin_notes? }` | `200 { ok: true, booking }` (only `pending` bookings; locked via shared `'booking'` lock; approve re-checks overlap, provisions Nuki key, and revokes colliding neighbor resource PINs) |
 | `DELETE /api/bookings/[id]` | Owner or Admin (max 10 cancels/day) | — | `200 { ok: true, booking }` (only `pending`/`confirmed`; cancels booking, revokes Nuki auth, notifies owner) |
 | `GET /api/bookings/[id]/ics` | Owner or Admin | — | `200 text/calendar` downloadable `.ics` invite |
+
+---
+
+## Shared Resources (Chair Lending & Fridge Use) Routes
+
+| Method & Path | Auth | Request | Response |
+| :--- | :--- | :--- | :--- |
+| `GET /api/resources` | Public (enriched if signed in) | — | `{ settings, availability: { chairsAvailableNow, chairsTotal, fridgeAvailableNow, fridgeTotal }, activeLoans: PublicResourceLoanEvent[], clubroomBusy: PublicCalendarEvent[], myLoans: ResourceLoan[] }` (`Cache-Control: private, no-store`; PINs & `admin_notes` gated/stripped for non-entitled callers) |
+| `POST /api/resources` | Resident with `clubroom_enabled` (max 4/apt/day) | `{ resource_type: 'chairs' \| 'fridge', quantity?, kosher_tag?, pickup_date, pickup_time, return_date, return_time, notes?, accepted_fridge_rules?, apartment? }` | `201 { ok: true, loan, warnings, clubroomOverlaps }` or `400`/`403`/`409`/`429 { error, clubroomOverlaps? }` (uses shared `'booking'` lock + sweep-line peak capacity math; optional Nuki PINs default OFF) |
+| `PATCH /api/resources/[id]` | Same apartment (`clubroom_enabled`) or Admin (max 8/apt/day) | `{ action: 'cancel', reason? }` or `{ action: 'mark_returned', return_note? }` | `200 { ok: true, loan }` (revokes any active/scheduled Nuki PINs, restores stock, notifies committee; `409` if already closed) |
 
 ---
 
@@ -61,8 +71,8 @@ All backend routes live under `src/app/api/**`. Every client component calls the
 
 | Method & Path | Auth | Request | Response |
 | :--- | :--- | :--- | :--- |
-| `GET /api/admin/overview` | Admin | — | `{ demoMode, spreadsheetUrl, settings, residents, bookings, checkpoints, photos, auditLogs, lockHealth, stats: { last30d, last90d, allTime } }` |
-| `PATCH /api/admin/overview` | Admin | `{ type: 'settings', settings }` or `{ type: 'resident', resident }` | `200 { ok: true, settings \| resident, revokedBookings? }`. `400` if an admin changes their own role/status. Deactivating a resident ends their sessions immediately and cancels their upcoming bookings + Nuki keys (`revokedBookings`). |
+| `GET /api/admin/overview` | Admin | — | `{ demoMode, spreadsheetUrl, settings, residents, bookings, resourceLoans, resourceCounts: { active, overdue }, checkpoints, photos, auditLogs, lockHealth, stats: { last30d, last90d, allTime }, registryCounts }` |
+| `PATCH /api/admin/overview` | Admin | `{ type: 'settings', settings }` or `{ type: 'resident', resident }` | `200 { ok: true, settings \| resident, revokedBookings? }`. `400` if an admin changes their own role/status. Deactivating a resident ends their sessions immediately, cancels upcoming bookings/future loans, revokes all Nuki PINs, and holds already-started unreturned loans for committee recovery. |
 | `POST /api/admin/retry-key/[id]` | Admin | — | `200 { ok: true, booking }` (retries failed Nuki key issuance and emails resident) |
-| `GET /api/cron/sync` | `Bearer <CRON_SECRET>` only | — | `200 { ok: true, summary: CronSyncSummary }` |
-| `POST /api/cron/sync` | `Bearer <CRON_SECRET>`, or active Admin session + same-origin request | — | `200 { ok: true, summary }`; `403` cross-site |
+| `GET /api/cron/sync` | `Bearer <CRON_SECRET>` only | — | `200` (or `207` on partial sub-sync failure) `{ ok, summary: { ..., resourceNukiIssued, resourceNukiCleanedUp, resourceOverdueAlertsSent } }` |
+| `POST /api/cron/sync` | `Bearer <CRON_SECRET>`, or active Admin session + same-origin request | — | `200`/`207 { ok, summary }`; `403` cross-site |

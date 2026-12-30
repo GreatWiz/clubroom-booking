@@ -90,7 +90,7 @@ npx serve out
    - Copy its folder ID into `GOOGLE_DRIVE_PHOTOS_FOLDER_ID`.
    - Click **Share** → add `GOOGLE_SERVICE_ACCOUNT_EMAIL` as **Editor**.
    - **Do NOT make this folder public.** Residents never visit Drive.
-6. Run the interactive setup wizard (or `npm run sheet:init` if `.env.local` is already configured) to verify Sheet & Drive permissions, generate strong `AUTH_SECRET` / `CRON_SECRET`, write `.env.local` (`chmod 0600`), and bootstrap all **11 tabs** (`Residents`, `Bookings`, `Settings`, `PhotoCheckpoints`, `InspectionPhotos`, `Texts`, `AuditLog`, `ApartmentStats`, `Apartments`, `AccessCredentials`, `RegistrationRequests`) plus your real committee admin & apartment:
+6. Run the interactive setup wizard (or `npm run sheet:init` if `.env.local` is already configured) to verify Sheet & Drive permissions, generate strong `AUTH_SECRET` / `CRON_SECRET`, write `.env.local` (`chmod 0600`), and bootstrap all **12 tabs** (`Residents`, `Bookings`, `Settings`, `PhotoCheckpoints`, `InspectionPhotos`, `Texts`, `AuditLog`, `ApartmentStats`, `Apartments`, `AccessCredentials`, `RegistrationRequests`, `ResourceLoans`) plus your real committee admin & apartment:
    ```bash
    npm run setup
    # Or, if .env.local already has GOOGLE_* variables:
@@ -160,7 +160,7 @@ npm run sheet:archive -- --year 2026 --retain-days 90
 # 2. Execute backup + in-place prune (requires explicit --apply + confirmation)
 npm run sheet:archive -- --year 2026 --retain-days 90 --apply
 
-# 3. Optional: also save the full sanitized 11-tab snapshot into a blank Google Sheet you created in Drive
+# 3. Optional: also save the full sanitized 12-tab snapshot into a blank Google Sheet you created in Drive
 npm run sheet:archive -- --year 2026 --apply --archive-spreadsheet-id <BLANK_ARCHIVE_SHEET_ID>
 
 # 4. Optional: also prune revoked/rejected AccessCredentials older than 90 days
@@ -168,9 +168,9 @@ npm run sheet:archive -- --year 2026 --apply --prune-credentials
 ```
 
 **Built-in safety guarantees:**
-- **Verified pre-prune backup first:** Writes a privacy-redacted 11-tab JSON snapshot (with `proof_file_id` cleared and `nuki_access_code` redacted) to gitignored `.archives/` with `0600` permissions + SHA-256 verification before mutating any row.
+- **Verified pre-prune backup first:** Writes a privacy-redacted 12-tab JSON snapshot (with `proof_file_id` cleared and `Bookings.nuki_access_code`, `ResourceLoans.nuki_pickup_code`, and `ResourceLoans.nuki_return_code` redacted) to gitignored `.archives/` with `0600` permissions + SHA-256 verification before mutating any row.
 - **Zero Drive quota issues on personal Gmail:** Writing `--archive-spreadsheet-id` uses Sheets API v4 into a human-created Sheet (0 Service Account Drive quota).
-- **Live master & safety holdbacks:** Never prunes `Residents`, `Apartments`, `Settings`, `PhotoCheckpoints`, `Texts`, active/pending `AccessCredentials`, future/unsettled-Nuki/flagged `Bookings`, pending or unpurged-proof `RegistrationRequests`, or `BOOKING_CANCELLED` / active-lease `AuditLog` entries. Google Drive inspection photos are **not** deleted.
+- **Live master & safety holdbacks:** Never prunes `Residents`, `Apartments`, `Settings`, `PhotoCheckpoints`, `Texts`, active/pending `AccessCredentials`, future/unsettled-Nuki/flagged `Bookings`, unreturned or unsettled-Nuki `ResourceLoans`, pending or unpurged-proof `RegistrationRequests`, or `BOOKING_CANCELLED` / active-lease `AuditLog` entries. Google Drive inspection photos are **not** deleted.
 - **Distributed locking:** Acquires Upstash locks (`cron:sync`, `booking`, `registry`) when configured and aborts cleanly if concurrent writes occur mid-backup.
 
 ---

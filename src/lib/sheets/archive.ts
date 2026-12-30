@@ -8,12 +8,14 @@ import {
   credentialToRow,
   photoToRow,
   registrationRequestToRow,
+  resourceLoanToRow,
   rowToAudit,
   rowToBooking,
   rowToCredential,
   rowToPhoto,
   rowToRegistrationRequest,
   rowToResident,
+  rowToResourceLoan,
   rowsToSettings,
 } from '@/lib/sheets/schema';
 import {
@@ -28,6 +30,7 @@ import type {
   InspectionPhoto,
   RegistrationRequest,
   Resident,
+  ResourceLoan,
 } from '@/lib/types';
 
 export const ARCHIVE_SCHEMA_VERSION = 1;
@@ -48,6 +51,7 @@ export const ALL_TAB_ORDER = [
   SHEET_TABS.APARTMENTS,
   SHEET_TABS.ACCESS_CREDENTIALS,
   SHEET_TABS.REGISTRATION_REQUESTS,
+  SHEET_TABS.RESOURCE_LOANS,
 ] as const;
 
 export type SheetTabName = (typeof ALL_TAB_ORDER)[number];
@@ -108,6 +112,7 @@ export interface ArchivePlan {
     RegistrationRequests: string[][];
     AuditLog: string[][];
     AccessCredentials: string[][];
+    ResourceLoans: string[][];
     ApartmentStats: string[][];
   };
   originalCounts: {
@@ -116,6 +121,7 @@ export interface ArchivePlan {
     RegistrationRequests: number;
     AuditLog: number;
     AccessCredentials: number;
+    ResourceLoans: number;
     ApartmentStats: number;
   };
   summary: {
@@ -124,12 +130,13 @@ export interface ArchivePlan {
     RegistrationRequests: TabPruneSummary;
     AuditLog: TabPruneSummary;
     AccessCredentials: TabPruneSummary;
+    ResourceLoans: TabPruneSummary;
   };
   totalPruned: number;
   skippedSafety: SafetyHoldbackCounts;
   /** Terminal requests older than cutoff that still have non-empty proof_file_id (for active purge attempt). */
   requestsWithUnpurgedProofs: RegistrationRequest[];
-  /** Bookings held back with nuki_status='issued' and empty nuki_auth_id (require manual Nuki Web check). */
+  /** Bookings/loans held back with nuki_status='issued' and empty nuki_auth_id (require manual Nuki Web check). */
   orphanIssuedNukiBookingIds: string[];
   statsDelta: StatsSummaryDelta;
   warnings: string[];
@@ -163,7 +170,7 @@ export interface ArchiveGateway {
   }): Promise<void>;
   /** Appends the final SHEET_ARCHIVED audit log row. */
   appendAuditEntry(entry: AuditLogEntry): Promise<void>;
-  /** Optional post-lock copy of sanitized 11-tab snapshot into a user-owned Archive Spreadsheet. */
+  /** Optional post-lock copy of sanitized 12-tab snapshot into a user-owned Archive Spreadsheet. */
   writeArchiveSpreadsheet?(
     archiveSpreadsheetId: string,
     snapshot: RedactedArchiveSnapshot
@@ -193,6 +200,7 @@ const TAB_HEADERS_MAP: Record<SheetTabName, readonly string[]> = {
   [SHEET_TABS.APARTMENTS]: HEADERS.APARTMENTS,
   [SHEET_TABS.ACCESS_CREDENTIALS]: HEADERS.ACCESS_CREDENTIALS,
   [SHEET_TABS.REGISTRATION_REQUESTS]: HEADERS.REGISTRATION_REQUESTS,
+  [SHEET_TABS.RESOURCE_LOANS]: HEADERS.RESOURCE_LOANS,
 };
 
 const TAB_LAST_COL: Record<SheetTabName, string> = {
@@ -207,6 +215,7 @@ const TAB_LAST_COL: Record<SheetTabName, string> = {
   [SHEET_TABS.APARTMENTS]: 'L',
   [SHEET_TABS.ACCESS_CREDENTIALS]: 'P',
   [SHEET_TABS.REGISTRATION_REQUESTS]: 'V',
+  [SHEET_TABS.RESOURCE_LOANS]: 'AA',
 };
 
 function parseTimestampMs(raw: string | undefined): number | null {
@@ -386,6 +395,13 @@ export function buildRedactedBackupSnapshot(params: {
         if (copy.length > 13) {
           copy[13] = '';
         }
+        return copy;
+      });
+    } else if (tab === SHEET_TABS.RESOURCE_LOANS) {
+      processed = rawRows.map((row) => {
+        const copy = [...row];
+        if (copy[17] && copy[17].trim()) copy[17] = '[REDACTED]';
+        if (copy[20] && copy[20].trim()) copy[20] = '[REDACTED]';
         return copy;
       });
     } else {
@@ -716,7 +732,64 @@ export function classifyArchivePlan(
     keptCredentials.push(c);
   }
 
-  // 5. Classify AuditLog (enforce >=90d floor unless --force; keep BOOKING_CANCELLED for kept bookings & active lease warnings)
+  // 4b. Classify ResourceLoans (ONLY prune terminal returned/cancelled/rejected older than cutoff + 48h with settled Nuki auths)
+  const resourceLoans: ResourceLoan[] = (snapshot.tabs[SHEET_TABS.RESOURCE_LOANS] ?? [])
+    .filter((r) => r.some(Boolean))
+    .map(rowToResourceLoan);
+  const keptResourceLoans: ResourceLoan[] = [];
+  const keptLoanIds = new Set<string>();
+  const terminalLoanStatuses = new Set<ResourceLoan['status']>(['returned', 'cancelled', 'rejected']);
+
+  for (const loan of resourceLoans) {
+    if (!terminalLoanStatuses.has(loan.status)) {
+      keptResourceLoans.push(loan);
+      keptLoanIds.add(loan.loan_id);
+      continue;
+    }
+    const endMs = parseTimestampMs(loan.end_iso);
+    if (endMs === null) {
+      skippedSafety.bookingInvalidDate++;
+      keptResourceLoans.push(loan);
+      keptLoanIds.add(loan.loan_id);
+      continue;
+    }
+    const returnedMs = parseTimestampMs(loan.returned_at);
+    const updatedMs = parseTimestampMs(loan.updated_at);
+    const createdMs = parseTimestampMs(loan.created_at);
+    const latestMs = Math.max(endMs, returnedMs ?? endMs, updatedMs ?? endMs, createdMs ?? endMs);
+    if (endMs >= nowMs - BOOKING_GRACE_MS || latestMs >= cutoffMs) {
+      keptResourceLoans.push(loan);
+      keptLoanIds.add(loan.loan_id);
+      continue;
+    }
+
+    const pickupUnrevoked =
+      !terminalNukiStatuses.has(loan.nuki_pickup_status) ||
+      (Boolean(loan.nuki_pickup_auth_id.trim()) &&
+        loan.nuki_pickup_status !== 'revoked' &&
+        loan.nuki_pickup_status !== 'cleaned_up');
+    const returnUnrevoked =
+      !terminalNukiStatuses.has(loan.nuki_return_status) ||
+      (Boolean(loan.nuki_return_auth_id.trim()) &&
+        loan.nuki_return_status !== 'revoked' &&
+        loan.nuki_return_status !== 'cleaned_up');
+
+    if (pickupUnrevoked || returnUnrevoked) {
+      skippedSafety.nukiNotTerminal++;
+      if (
+        (loan.nuki_pickup_status === 'issued' && !loan.nuki_pickup_auth_id.trim()) ||
+        (loan.nuki_return_status === 'issued' && !loan.nuki_return_auth_id.trim())
+      ) {
+        orphanIssuedNukiBookingIds.push(loan.loan_id);
+      }
+      keptResourceLoans.push(loan);
+      keptLoanIds.add(loan.loan_id);
+      continue;
+    }
+    // Prune closed historical loan!
+  }
+
+  // 5. Classify AuditLog (enforce >=90d floor unless --force; keep BOOKING_CANCELLED for kept bookings/loans & active lease warnings)
   const auditCutoffMs = force
     ? cutoffMs
     : Math.min(cutoffMs, nowMs - MIN_AUDIT_RETENTION_DAYS * MS_PER_DAY);
@@ -739,8 +812,8 @@ export function classifyArchivePlan(
       keptAuditLogs.push(a);
       continue;
     }
-    // Preserve any audit rows linked to a kept booking (especially BOOKING_CANCELLED for late-cancel stats)
-    if (a.booking_id && keptBookingIds.has(a.booking_id)) {
+    // Preserve any audit rows linked to a kept booking or kept resource loan
+    if (a.booking_id && (keptBookingIds.has(a.booking_id) || keptLoanIds.has(a.booking_id))) {
       skippedSafety.auditKeptForBookingOrLease++;
       keptAuditLogs.push(a);
       continue;
@@ -806,6 +879,11 @@ export function classifyArchivePlan(
       pruned: credentials.length - keptCredentials.length,
       kept: keptCredentials.length,
     },
+    ResourceLoans: {
+      before: resourceLoans.length,
+      pruned: resourceLoans.length - keptResourceLoans.length,
+      kept: keptResourceLoans.length,
+    },
   };
 
   const totalPruned =
@@ -813,7 +891,8 @@ export function classifyArchivePlan(
     summary.InspectionPhotos.pruned +
     summary.RegistrationRequests.pruned +
     summary.AuditLog.pruned +
-    summary.AccessCredentials.pruned;
+    summary.AccessCredentials.pruned +
+    summary.ResourceLoans.pruned;
 
   if (summary.Bookings.pruned > 0) {
     warnings.push(
@@ -833,6 +912,7 @@ export function classifyArchivePlan(
       RegistrationRequests: keptRequests.map(registrationRequestToRow),
       AuditLog: keptAuditLogs.map(auditToRow),
       AccessCredentials: keptCredentials.map(credentialToRow),
+      ResourceLoans: keptResourceLoans.map(resourceLoanToRow),
       ApartmentStats: newApartmentStatsRows,
     },
     originalCounts: {
@@ -841,6 +921,7 @@ export function classifyArchivePlan(
       RegistrationRequests: (snapshot.tabs[SHEET_TABS.REGISTRATION_REQUESTS] ?? []).length,
       AuditLog: (snapshot.tabs[SHEET_TABS.AUDIT_LOG] ?? []).length,
       AccessCredentials: (snapshot.tabs[SHEET_TABS.ACCESS_CREDENTIALS] ?? []).length,
+      ResourceLoans: (snapshot.tabs[SHEET_TABS.RESOURCE_LOANS] ?? []).length,
       ApartmentStats: (snapshot.tabs[SHEET_TABS.APARTMENT_STATS] ?? []).length,
     },
     summary,
@@ -1030,6 +1111,14 @@ export async function runArchiveWorkflow(
       originalRowCount: plan.originalCounts.AccessCredentials,
     });
   }
+  if (plan.summary.ResourceLoans.pruned > 0) {
+    updates.push({
+      tab: SHEET_TABS.RESOURCE_LOANS,
+      lastCol: TAB_LAST_COL[SHEET_TABS.RESOURCE_LOANS],
+      keptRows: plan.keptTabs.ResourceLoans,
+      originalRowCount: plan.originalCounts.ResourceLoans,
+    });
+  }
 
   await gateway.applyPruneAndStats({
     updates,
@@ -1055,7 +1144,7 @@ export async function runArchiveWorkflow(
       `sha256=${redactedBackup.sha256.slice(0, 12)} ` +
       `pruned={bookings:${plan.summary.Bookings.pruned},photos:${plan.summary.InspectionPhotos.pruned},` +
       `requests:${plan.summary.RegistrationRequests.pruned},audit:${plan.summary.AuditLog.pruned},` +
-      `creds:${plan.summary.AccessCredentials.pruned}} ` +
+      `creds:${plan.summary.AccessCredentials.pruned},loans:${plan.summary.ResourceLoans.pruned}} ` +
       `skipped={nuki:${plan.skippedSafety.nukiNotTerminal},photos:${plan.skippedSafety.photosUnreviewedOrFlagged},` +
       `proofs:${plan.skippedSafety.requestUnpurgedProof}} durationMs=${durationMs}`,
   });

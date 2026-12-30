@@ -4,9 +4,11 @@ import { getAuthContext, isErrorResponse, requireClubroomAccess } from '@/lib/au
 import { LIMITS, checkLimit, consume } from '@/lib/security/rate-limit';
 import { serverText } from '@/lib/i18n/server-texts';
 import { getRepository } from '@/lib/sheets/repository';
+import { SHEET_TABS } from '@/lib/sheets/schema';
 import { createBookingForResident } from '@/lib/bookings/service';
 import { getBookingEndDate } from '@/lib/bookings/rules';
-import type { PublicCalendarEvent } from '@/lib/types';
+import { isLoanActive, isLoanOverdue } from '@/lib/resources/rules';
+import type { PublicCalendarEvent, PublicResourceLoanEvent } from '@/lib/types';
 
 const createSchema = z.object({
   date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
@@ -22,12 +24,15 @@ export async function GET() {
   // Suspended/removed residents are treated as anonymous (no PINs, no personal bookings). SEC-02/08.
   const auth = await getAuthContext();
   const viewerId = auth?.resident.resident_id;
+  const viewerApt = auth?.resident.apartment.trim().toLowerCase();
   const isAdmin = Boolean(auth?.isAdmin);
   const repo = getRepository();
-  const [settings, allBookings, checkpoints] = await Promise.all([
+  await repo.prefetchTabs?.([SHEET_TABS.SETTINGS, SHEET_TABS.BOOKINGS, SHEET_TABS.RESOURCE_LOANS]);
+  const [settings, allBookings, checkpoints, allLoans] = await Promise.all([
     repo.getSettings(),
     repo.listBookings(),
     repo.listCheckpoints(),
+    repo.listResourceLoans(),
   ]);
 
   const calendar: PublicCalendarEvent[] = allBookings
@@ -56,18 +61,76 @@ export async function GET() {
       };
     });
 
+  const callerEligible = Boolean(
+    auth &&
+      auth.resident.status === 'active' &&
+      (isAdmin ||
+        auth.resident.clubroom_enabled !== false ||
+        (auth.resident.occupancy_role === 'non_resident_owner' &&
+          settings.allow_non_resident_owner_clubroom))
+  );
+
+  const now = new Date();
+  const activeResources: PublicResourceLoanEvent[] = allLoans
+    .filter((l) => isLoanActive(l))
+    .map((l) => {
+      const isMine = Boolean(
+        viewerId &&
+          (l.resident_id === viewerId ||
+            (callerEligible && viewerApt && l.apartment.trim().toLowerCase() === viewerApt))
+      );
+      const showApt = isMine || isAdmin || settings.show_apartment_on_calendar;
+      return {
+        loan_id: l.loan_id,
+        resource_type: l.resource_type,
+        quantity: l.quantity,
+        kosher_tag: l.kosher_tag,
+        pickup_date: l.pickup_date,
+        pickup_time: l.pickup_time,
+        return_date: l.return_date,
+        return_time: l.return_time,
+        start_iso: l.start_iso,
+        end_iso: l.end_iso,
+        status: l.status,
+        overdue: isLoanOverdue(l, now),
+        apartment: showApt ? l.apartment : undefined,
+        is_mine: isMine,
+      };
+    });
+
   const myBookings = viewerId
     ? allBookings
         .filter((b) => b.resident_id === viewerId)
         .sort((a, b) => b.start_iso.localeCompare(a.start_iso))
     : [];
 
-  return NextResponse.json({
-    settings,
-    calendar,
-    myBookings,
-    checkpoints: checkpoints.filter((c) => c.active),
-  });
+  const myResourceLoans = viewerId
+    ? allLoans
+        .filter(
+          (l) =>
+            l.resident_id === viewerId ||
+            (callerEligible && viewerApt && l.apartment.trim().toLowerCase() === viewerApt)
+        )
+        .sort((a, b) => b.start_iso.localeCompare(a.start_iso))
+        .map((l) => ({
+          ...l,
+          nuki_pickup_code: callerEligible && isLoanActive(l) ? l.nuki_pickup_code : '',
+          nuki_return_code: callerEligible && isLoanActive(l) ? l.nuki_return_code : '',
+          admin_notes: isAdmin ? l.admin_notes : '',
+        }))
+    : [];
+
+  return NextResponse.json(
+    {
+      settings,
+      calendar,
+      myBookings,
+      activeResources,
+      myResourceLoans,
+      checkpoints: checkpoints.filter((c) => c.active),
+    },
+    { headers: { 'Cache-Control': 'private, no-store' } }
+  );
 }
 
 export async function POST(req: NextRequest) {

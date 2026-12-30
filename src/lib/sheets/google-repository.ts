@@ -11,9 +11,11 @@ import {
   bookingToRow,
   checkpointToRow,
   credentialToRow,
+  getTabLastCol,
   photoToRow,
   registrationRequestToRow,
   residentToRow,
+  resourceLoanToRow,
   rowToApartment,
   rowToAudit,
   rowToBooking,
@@ -22,6 +24,7 @@ import {
   rowToPhoto,
   rowToRegistrationRequest,
   rowToResident,
+  rowToResourceLoan,
   rowsToSettings,
   settingsToRows,
 } from '@/lib/sheets/schema';
@@ -36,6 +39,7 @@ import type {
   PhotoCheckpoint,
   RegistrationRequest,
   Resident,
+  ResourceLoan,
 } from '@/lib/types';
 
 const CACHE_TTL_MS = 15_000;
@@ -95,7 +99,7 @@ export class GoogleSheetsRepository implements DataRepository {
   private async readTab(tab: string): Promise<string[][]> {
     const res = await this.sheets.spreadsheets.values.get({
       spreadsheetId: this.spreadsheetId,
-      range: `${tab}!A2:Z`,
+      range: `${tab}!A2:${getTabLastCol(tab)}`,
     });
     return (res.data.values as string[][] | undefined) ?? [];
   }
@@ -109,7 +113,7 @@ export class GoogleSheetsRepository implements DataRepository {
     if (tabs.length === 0) return out;
     const res = await this.sheets.spreadsheets.values.batchGet({
       spreadsheetId: this.spreadsheetId,
-      ranges: tabs.map((t) => `${t}!A2:Z`),
+      ranges: tabs.map((t) => `${t}!A2:${getTabLastCol(t)}`),
     });
     const ranges = res.data.valueRanges ?? [];
     tabs.forEach((tab, idx) => {
@@ -127,9 +131,12 @@ export class GoogleSheetsRepository implements DataRepository {
         case SHEET_TABS.SETTINGS: return 'settings';
         case SHEET_TABS.RESIDENTS: return 'residents';
         case SHEET_TABS.BOOKINGS: return 'bookings';
+        case SHEET_TABS.PHOTO_CHECKPOINTS: return 'checkpoints';
+        case SHEET_TABS.INSPECTION_PHOTOS: return 'photos';
         case SHEET_TABS.APARTMENTS: return 'apartments';
         case SHEET_TABS.ACCESS_CREDENTIALS: return 'access_credentials';
         case SHEET_TABS.REGISTRATION_REQUESTS: return 'registration_requests';
+        case SHEET_TABS.RESOURCE_LOANS: return 'resource_loans';
         default: return null;
       }
     };
@@ -149,9 +156,15 @@ export class GoogleSheetsRepository implements DataRepository {
         if (tab === SHEET_TABS.SETTINGS) this.setCached('settings', rowsToSettings(rows));
         else if (tab === SHEET_TABS.RESIDENTS) this.setCached('residents', rows.filter((r) => r[0]).map(rowToResident));
         else if (tab === SHEET_TABS.BOOKINGS) this.setCached('bookings', rows.filter((r) => r[0]).map(rowToBooking));
+        else if (tab === SHEET_TABS.PHOTO_CHECKPOINTS) {
+          const parsed = rows.filter((r) => r[0]).map(rowToCheckpoint).sort((a, b) => a.sort_order - b.sort_order);
+          if (parsed.length > 0) this.setCached('checkpoints', parsed);
+        }
+        else if (tab === SHEET_TABS.INSPECTION_PHOTOS) this.setCached('photos', rows.filter((r) => r[0]).map(rowToPhoto));
         else if (tab === SHEET_TABS.APARTMENTS) this.setCached('apartments', rows.filter((r) => r[0]).map(rowToApartment));
         else if (tab === SHEET_TABS.ACCESS_CREDENTIALS) this.setCached('access_credentials', rows.filter((r) => r[0]).map(rowToCredential));
         else if (tab === SHEET_TABS.REGISTRATION_REQUESTS) this.setCached('registration_requests', rows.filter((r) => r[0]).map(rowToRegistrationRequest));
+        else if (tab === SHEET_TABS.RESOURCE_LOANS) this.setCached('resource_loans', rows.filter((r) => r[0]).map(rowToResourceLoan));
       }
     } catch {
       // Non-fatal: individual list* calls will fall back to standard readTab.
@@ -477,7 +490,10 @@ export class GoogleSheetsRepository implements DataRepository {
               addSheet: {
                 properties: {
                   title: tab,
-                  gridProperties: { frozenRowCount: 1 },
+                  gridProperties: {
+                    frozenRowCount: 1,
+                    columnCount: Math.max(26, headers.length),
+                  },
                 },
               },
             },
@@ -682,6 +698,55 @@ export class GoogleSheetsRepository implements DataRepository {
       });
     }
     this.invalidate('registration_requests');
+    return updated;
+  }
+
+  async listResourceLoans(options?: { fresh?: boolean }): Promise<ResourceLoan[]> {
+    const cached = options?.fresh ? null : this.getCached<ResourceLoan[]>('resource_loans');
+    if (cached) return cached;
+    await this.ensureTab(SHEET_TABS.RESOURCE_LOANS, HEADERS.RESOURCE_LOANS);
+    const rows = await this.readTab(SHEET_TABS.RESOURCE_LOANS);
+    const list = rows.filter((r) => r[0]).map(rowToResourceLoan);
+    this.setCached('resource_loans', list);
+    return list;
+  }
+
+  async findResourceLoanById(loanId: string): Promise<ResourceLoan | null> {
+    const list = await this.listResourceLoans();
+    return list.find((l) => l.loan_id === loanId) ?? null;
+  }
+
+  async createResourceLoan(loan: ResourceLoan): Promise<ResourceLoan> {
+    await this.ensureTab(SHEET_TABS.RESOURCE_LOANS, HEADERS.RESOURCE_LOANS);
+    await this.sheets.spreadsheets.values.append({
+      spreadsheetId: this.spreadsheetId,
+      range: `${SHEET_TABS.RESOURCE_LOANS}!A:AA`,
+      valueInputOption: 'RAW',
+      requestBody: { values: [resourceLoanToRow(loan)] },
+    });
+    this.invalidate('resource_loans');
+    return loan;
+  }
+
+  async updateResourceLoan(loanId: string, patch: Partial<ResourceLoan>): Promise<ResourceLoan> {
+    await this.ensureTab(SHEET_TABS.RESOURCE_LOANS, HEADERS.RESOURCE_LOANS);
+    const rows = await this.readTab(SHEET_TABS.RESOURCE_LOANS);
+    const idx = rows.findIndex((r) => r[0] === loanId);
+    if (idx === -1) throw new Error(`Resource loan not found: ${loanId}`);
+    const existing = rowToResourceLoan(rows[idx]);
+    const updated: ResourceLoan = {
+      ...existing,
+      ...patch,
+      updated_at: new Date().toISOString(),
+    };
+    const sheetRow = idx + 2;
+    await this.sheets.spreadsheets.values.update({
+      spreadsheetId: this.spreadsheetId,
+      range: `${SHEET_TABS.RESOURCE_LOANS}!A${sheetRow}:AA${sheetRow}`,
+      valueInputOption: 'RAW',
+      requestBody: { values: [resourceLoanToRow(updated)] },
+    });
+    this.invalidate('resource_loans');
     return updated;
   }
 }

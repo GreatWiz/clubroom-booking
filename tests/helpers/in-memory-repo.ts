@@ -12,6 +12,7 @@ import {
   type PhotoCheckpoint,
   type RegistrationRequest,
   type Resident,
+  type ResourceLoan,
 } from '@/lib/types';
 
 /** Shared in-memory DataRepository for Vitest service/flow tests. */
@@ -206,5 +207,23 @@ export class InMemoryRepo implements DataRepository {
     if (idx === -1) this.registrationRequests.push(stamped);
     else this.registrationRequests[idx] = stamped;
     return stamped;
+  }
+
+  resourceLoans: ResourceLoan[] = [];
+
+  async listResourceLoans() { return this.resourceLoans; }
+  async findResourceLoanById(id: string) {
+    return this.resourceLoans.find((l) => l.loan_id === id) ?? null;
+  }
+  async createResourceLoan(loan: ResourceLoan) {
+    this.resourceLoans.push(loan);
+    return loan;
+  }
+  async updateResourceLoan(id: string, patch: Partial<ResourceLoan>) {
+    const idx = this.resourceLoans.findIndex((l) => l.loan_id === id);
+    if (idx === -1) throw new Error(`Resource loan not found: ${id}`);
+    const updated = { ...this.resourceLoans[idx], ...patch, updated_at: new Date().toISOString() };
+    this.resourceLoans[idx] = updated;
+    return updated;
   }
 }

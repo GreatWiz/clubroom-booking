@@ -12,7 +12,7 @@ npm run dev
 
 Open `http://localhost:3000` and sign in with any pre-seeded demo account (`dana@oakwood.house` or `admin@oakwood.house`).
 
-## 2. Bootstrap Google Sheets (11 Tabs)
+## 2. Bootstrap Google Sheets (12 Tabs)
 
 After creating a Google Cloud Service Account and sharing your Google Sheet + private Drive folder with it as **Editor** (see [`docs/DEPLOYMENT.md`](./DEPLOYMENT.md#step-1-google-cloud-google-sheets--private-drive-folder)):
 
@@ -22,7 +22,7 @@ npm run setup
 npm run sheet:init
 ```
 
-This creates and seeds all **11 tabs**: `Residents`, `Apartments`, `AccessCredentials`, `RegistrationRequests`, `Bookings`, `Settings`, `PhotoCheckpoints`, `InspectionPhotos`, `Texts`, `AuditLog`, and `ApartmentStats`.
+This creates and seeds all **12 tabs**: `Residents`, `Apartments`, `AccessCredentials`, `RegistrationRequests`, `Bookings`, `ResourceLoans`, `Settings`, `PhotoCheckpoints`, `InspectionPhotos`, `Texts`, `AuditLog`, and `ApartmentStats`.
 
 ## 3. Connect Nuki Smart Lock (Optional)
 

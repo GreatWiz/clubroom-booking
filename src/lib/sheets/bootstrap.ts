@@ -27,20 +27,37 @@ export interface BootstrapSheetsClient {
     get(params: { spreadsheetId: string }): Promise<{
       data: {
         properties?: { title?: string | null } | null;
-        sheets?: Array<{ properties?: { title?: string | null } | null }> | null;
+        sheets?: Array<{
+          properties?: {
+            sheetId?: number | null;
+            title?: string | null;
+            gridProperties?: { columnCount?: number | null } | null;
+          } | null;
+        }> | null;
       };
     }>;
     batchUpdate(params: {
       spreadsheetId: string;
       requestBody: {
-        requests: Array<{
-          addSheet: {
-            properties: {
-              title: string;
-              gridProperties: { frozenRowCount: number };
-            };
-          };
-        }>;
+        requests: Array<
+          | {
+              addSheet: {
+                properties: {
+                  title: string;
+                  gridProperties: { frozenRowCount: number; columnCount?: number };
+                };
+              };
+            }
+          | {
+              updateSheetProperties: {
+                properties: {
+                  sheetId: number;
+                  gridProperties: { columnCount: number };
+                };
+                fields: string;
+              };
+            }
+        >;
       };
     }): Promise<unknown>;
     values: {
@@ -117,6 +134,7 @@ export const REQUIRED_SHEET_TABS: ReadonlyArray<{
   { title: SHEET_TABS.APARTMENTS, headers: HEADERS.APARTMENTS },
   { title: SHEET_TABS.ACCESS_CREDENTIALS, headers: HEADERS.ACCESS_CREDENTIALS },
   { title: SHEET_TABS.REGISTRATION_REQUESTS, headers: HEADERS.REGISTRATION_REQUESTS },
+  { title: SHEET_TABS.RESOURCE_LOANS, headers: HEADERS.RESOURCE_LOANS },
 ];
 
 const PLACEHOLDER_ADMIN_EMAIL = 'admin@example.com';
@@ -190,7 +208,7 @@ function buildAdminApartment(
 }
 
 /**
- * Idempotently creates all 11 building portal tabs, writes row-1 headers in one batched call,
+ * Idempotently creates all 12 building portal tabs, writes row-1 headers in one batched call,
  * and seeds empty config/resident/apartment tabs without overwriting existing live data.
  */
 export async function bootstrapGoogleSheet(
@@ -201,29 +219,63 @@ export async function bootstrapGoogleSheet(
   const nowIso = options.nowIso ?? new Date().toISOString();
   const meta = await sheets.spreadsheets.get({ spreadsheetId });
   const spreadsheetTitle = meta.data.properties?.title || spreadsheetId;
-  const existingTitles = new Set(
-    (meta.data.sheets ?? []).map((s) => s.properties?.title).filter(Boolean) as string[]
-  );
+  const existingSheetMeta = new Map<string, { sheetId?: number; columnCount: number }>();
+  for (const s of meta.data.sheets ?? []) {
+    const title = s.properties?.title;
+    if (title) {
+      existingSheetMeta.set(title, {
+        sheetId: typeof s.properties?.sheetId === 'number' ? s.properties.sheetId : undefined,
+        columnCount: s.properties?.gridProperties?.columnCount ?? 26,
+      });
+    }
+  }
 
-  // 1. Create any missing tabs (frozen header row 1)
-  const missingTabs = REQUIRED_SHEET_TABS.filter((t) => !existingTitles.has(t.title));
-  if (missingTabs.length > 0) {
+  // 1. Create any missing tabs (frozen header row 1 + enough columns for wide tabs like ResourceLoans A:AA)
+  const missingTabs = REQUIRED_SHEET_TABS.filter((t) => !existingSheetMeta.has(t.title));
+  const expandRequests: Array<{
+    updateSheetProperties: {
+      properties: { sheetId: number; gridProperties: { columnCount: number } };
+      fields: string;
+    };
+  }> = [];
+  for (const t of REQUIRED_SHEET_TABS) {
+    const existing = existingSheetMeta.get(t.title);
+    if (existing && typeof existing.sheetId === 'number' && existing.columnCount < t.headers.length) {
+      expandRequests.push({
+        updateSheetProperties: {
+          properties: {
+            sheetId: existing.sheetId,
+            gridProperties: { columnCount: Math.max(26, t.headers.length) },
+          },
+          fields: 'gridProperties.columnCount',
+        },
+      });
+    }
+  }
+
+  if (missingTabs.length > 0 || expandRequests.length > 0) {
     await sheets.spreadsheets.batchUpdate({
       spreadsheetId,
       requestBody: {
-        requests: missingTabs.map((t) => ({
-          addSheet: {
-            properties: {
-              title: t.title,
-              gridProperties: { frozenRowCount: 1 },
+        requests: [
+          ...missingTabs.map((t) => ({
+            addSheet: {
+              properties: {
+                title: t.title,
+                gridProperties: {
+                  frozenRowCount: 1,
+                  columnCount: Math.max(26, t.headers.length),
+                },
+              },
             },
-          },
-        })),
+          })),
+          ...expandRequests,
+        ],
       },
     });
   }
 
-  // 2. Write row-1 headers for all 11 tabs in a single batchUpdate
+  // 2. Write row-1 headers for all 12 tabs in a single batchUpdate
   await sheets.spreadsheets.values.batchUpdate({
     spreadsheetId,
     requestBody: {

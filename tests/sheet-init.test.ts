@@ -22,10 +22,12 @@ class FakeSheetsClient implements BootstrapSheetsClient {
     batchUpdate: async ({ requestBody }) => {
       this.addSheetCalls++;
       for (const req of requestBody.requests) {
-        this.tabs.set(req.addSheet.properties.title, {
-          frozenRowCount: req.addSheet.properties.gridProperties.frozenRowCount,
-          rows: [],
-        });
+        if ('addSheet' in req) {
+          this.tabs.set(req.addSheet.properties.title, {
+            frozenRowCount: req.addSheet.properties.gridProperties.frozenRowCount,
+            rows: [],
+          });
+        }
       }
       return {};
     },
@@ -68,8 +70,8 @@ class FakeSheetsClient implements BootstrapSheetsClient {
   };
 }
 
-describe('Shared 11-Tab Google Sheet Bootstrapper', () => {
-  it('creates all 11 tabs with frozen row 1, batched headers, 15-col real admin, and matching apartment', async () => {
+describe('Shared 12-Tab Google Sheet Bootstrapper', () => {
+  it('creates all 12 tabs with frozen row 1, batched headers, 15-col real admin, and matching apartment', async () => {
     const fake = new FakeSheetsClient();
     const res = await bootstrapGoogleSheet(fake, 'SHEET-123', {
       buildingName: 'מגדל האלון',
@@ -84,8 +86,8 @@ describe('Shared 11-Tab Google Sheet Bootstrapper', () => {
       nowIso: '2026-12-26T10:00:00.000Z',
     });
 
-    expect(res.createdTabs).toHaveLength(11);
-    expect(res.ensuredHeaders).toHaveLength(11);
+    expect(res.createdTabs).toHaveLength(12);
+    expect(res.ensuredHeaders).toHaveLength(12);
     expect(fake.headerBatchCalls).toBe(1);
     expect(res.seededSettings).toBe(true);
     expect(res.seededCheckpoints).toBe(true);
@@ -249,13 +251,14 @@ describe('Shared 11-Tab Google Sheet Bootstrapper', () => {
       appendAdminIfMissing: true,
     });
 
-    // Only the 4 new tabs were created
+    // Only the 5 new tabs were created
     expect(res.createdTabs.sort()).toEqual(
       [
         SHEET_TABS.ACCESS_CREDENTIALS,
         SHEET_TABS.APARTMENTS,
         SHEET_TABS.APARTMENT_STATS,
         SHEET_TABS.REGISTRATION_REQUESTS,
+        SHEET_TABS.RESOURCE_LOANS,
       ].sort()
     );
     expect(res.adminAction).toBe('appended_admin');

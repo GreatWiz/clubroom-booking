@@ -13,6 +13,7 @@ import type {
   BuildingSettings,
   CheckpointStage,
   CommitteeRequestStatus,
+  FridgeKosherTag,
   InspectionPhoto,
   NukiAuthType,
   NukiMode,
@@ -28,6 +29,9 @@ import type {
   Resident,
   ResidentRole,
   ResidentStatus,
+  ResourceLoan,
+  ResourceLoanStatus,
+  ResourceType,
 } from '@/lib/types';
 import { DEFAULT_SETTINGS } from '@/lib/types';
 
@@ -43,6 +47,7 @@ export const SHEET_TABS = {
   APARTMENTS: 'Apartments',
   ACCESS_CREDENTIALS: 'AccessCredentials',
   REGISTRATION_REQUESTS: 'RegistrationRequests',
+  RESOURCE_LOANS: 'ResourceLoans',
 } as const;
 
 export const HEADERS = {
@@ -188,7 +193,67 @@ export const HEADERS = {
     'created_at',
     'updated_at',
   ],
+  RESOURCE_LOANS: [
+    'loan_id',
+    'resource_type',
+    'resident_id',
+    'apartment',
+    'resident_name',
+    'quantity',
+    'kosher_tag',
+    'pickup_date',
+    'pickup_time',
+    'return_date',
+    'return_time',
+    'start_iso',
+    'end_iso',
+    'status',
+    'notes',
+    'admin_notes',
+    'nuki_pickup_auth_id',
+    'nuki_pickup_code',
+    'nuki_pickup_status',
+    'nuki_return_auth_id',
+    'nuki_return_code',
+    'nuki_return_status',
+    'returned_at',
+    'returned_by',
+    'overdue_alert_sent',
+    'created_at',
+    'updated_at',
+  ],
 } as const;
+
+export function colCountToLetter(colCount: number): string {
+  let n = Math.max(1, colCount);
+  let out = '';
+  while (n > 0) {
+    const rem = (n - 1) % 26;
+    out = String.fromCharCode(65 + rem) + out;
+    n = Math.floor((n - 1) / 26);
+  }
+  return out;
+}
+
+/** Exact last column letter per tab (prevents Google Sheets v4 HTTP 400 "exceeds grid limits" errors). */
+export const TAB_LAST_COL: Record<string, string> = {
+  [SHEET_TABS.RESIDENTS]: colCountToLetter(HEADERS.RESIDENTS.length),
+  [SHEET_TABS.BOOKINGS]: colCountToLetter(HEADERS.BOOKINGS.length),
+  [SHEET_TABS.SETTINGS]: colCountToLetter(HEADERS.SETTINGS.length),
+  [SHEET_TABS.PHOTO_CHECKPOINTS]: colCountToLetter(HEADERS.PHOTO_CHECKPOINTS.length),
+  [SHEET_TABS.INSPECTION_PHOTOS]: colCountToLetter(HEADERS.INSPECTION_PHOTOS.length),
+  [SHEET_TABS.TEXTS]: colCountToLetter(HEADERS.TEXTS.length),
+  [SHEET_TABS.AUDIT_LOG]: colCountToLetter(HEADERS.AUDIT_LOG.length),
+  [SHEET_TABS.APARTMENT_STATS]: colCountToLetter(HEADERS.APARTMENT_STATS.length),
+  [SHEET_TABS.APARTMENTS]: colCountToLetter(HEADERS.APARTMENTS.length),
+  [SHEET_TABS.ACCESS_CREDENTIALS]: colCountToLetter(HEADERS.ACCESS_CREDENTIALS.length),
+  [SHEET_TABS.REGISTRATION_REQUESTS]: colCountToLetter(HEADERS.REGISTRATION_REQUESTS.length),
+  [SHEET_TABS.RESOURCE_LOANS]: colCountToLetter(HEADERS.RESOURCE_LOANS.length),
+};
+
+export function getTabLastCol(tab: string): string {
+  return TAB_LAST_COL[tab] ?? 'Z';
+}
 
 const toBool = (v: string | undefined, fallback = false): boolean => {
   if (v === undefined || v === '') return fallback;
@@ -416,6 +481,10 @@ export function rowsToSettings(rows: string[][]): BuildingSettings {
       map.get('module_registry_enabled'),
       DEFAULT_SETTINGS.module_registry_enabled
     ),
+    module_resources_enabled: toBool(
+      map.get('module_resources_enabled'),
+      DEFAULT_SETTINGS.module_resources_enabled
+    ),
     module_maintenance_enabled: toBool(
       map.get('module_maintenance_enabled'),
       DEFAULT_SETTINGS.module_maintenance_enabled
@@ -428,6 +497,40 @@ export function rowsToSettings(rows: string[][]): BuildingSettings {
       map.get('module_polls_enabled'),
       DEFAULT_SETTINGS.module_polls_enabled
     ),
+    chairs_total_inventory: toNum(
+      map.get('chairs_total_inventory'),
+      DEFAULT_SETTINGS.chairs_total_inventory
+    ),
+    chairs_reserved_for_clubroom: toNum(
+      map.get('chairs_reserved_for_clubroom'),
+      DEFAULT_SETTINGS.chairs_reserved_for_clubroom
+    ),
+    chairs_max_per_apartment: toNum(
+      map.get('chairs_max_per_apartment'),
+      DEFAULT_SETTINGS.chairs_max_per_apartment
+    ),
+    chairs_max_loan_hours: toNum(
+      map.get('chairs_max_loan_hours'),
+      DEFAULT_SETTINGS.chairs_max_loan_hours
+    ),
+    fridge_max_concurrent_slots: toNum(
+      map.get('fridge_max_concurrent_slots'),
+      DEFAULT_SETTINGS.fridge_max_concurrent_slots
+    ),
+    fridge_max_loan_hours: toNum(
+      map.get('fridge_max_loan_hours'),
+      DEFAULT_SETTINGS.fridge_max_loan_hours
+    ),
+    resource_nuki_access_enabled: toBool(
+      map.get('resource_nuki_access_enabled'),
+      DEFAULT_SETTINGS.resource_nuki_access_enabled
+    ),
+    resource_nuki_window_minutes: toNum(
+      map.get('resource_nuki_window_minutes'),
+      DEFAULT_SETTINGS.resource_nuki_window_minutes
+    ),
+    resource_handover_instructions:
+      map.get('resource_handover_instructions') ?? DEFAULT_SETTINGS.resource_handover_instructions,
   };
 }
 
@@ -467,9 +570,37 @@ export function settingsToRows(s: BuildingSettings): string[][] {
     ['lease_expiry_warning_days', String(s.lease_expiry_warning_days ?? 30)],
     ['access_gates_json', s.access_gates_json || DEFAULT_SETTINGS.access_gates_json],
     ['module_registry_enabled', String(s.module_registry_enabled ?? true)],
+    ['module_resources_enabled', String(s.module_resources_enabled ?? true)],
     ['module_maintenance_enabled', String(s.module_maintenance_enabled ?? false)],
     ['module_notices_enabled', String(s.module_notices_enabled ?? false)],
     ['module_polls_enabled', String(s.module_polls_enabled ?? false)],
+    ['chairs_total_inventory', String(s.chairs_total_inventory ?? DEFAULT_SETTINGS.chairs_total_inventory)],
+    [
+      'chairs_reserved_for_clubroom',
+      String(s.chairs_reserved_for_clubroom ?? DEFAULT_SETTINGS.chairs_reserved_for_clubroom),
+    ],
+    [
+      'chairs_max_per_apartment',
+      String(s.chairs_max_per_apartment ?? DEFAULT_SETTINGS.chairs_max_per_apartment),
+    ],
+    ['chairs_max_loan_hours', String(s.chairs_max_loan_hours ?? DEFAULT_SETTINGS.chairs_max_loan_hours)],
+    [
+      'fridge_max_concurrent_slots',
+      String(s.fridge_max_concurrent_slots ?? DEFAULT_SETTINGS.fridge_max_concurrent_slots),
+    ],
+    ['fridge_max_loan_hours', String(s.fridge_max_loan_hours ?? DEFAULT_SETTINGS.fridge_max_loan_hours)],
+    [
+      'resource_nuki_access_enabled',
+      String(s.resource_nuki_access_enabled ?? DEFAULT_SETTINGS.resource_nuki_access_enabled),
+    ],
+    [
+      'resource_nuki_window_minutes',
+      String(s.resource_nuki_window_minutes ?? DEFAULT_SETTINGS.resource_nuki_window_minutes),
+    ],
+    [
+      'resource_handover_instructions',
+      s.resource_handover_instructions ?? DEFAULT_SETTINGS.resource_handover_instructions,
+    ],
   ];
 }
 
@@ -745,5 +876,90 @@ export function registrationRequestToRow(r: RegistrationRequest): string[] {
     r.review_note,
     r.created_at,
     r.updated_at,
+  ];
+}
+
+const VALID_RESOURCE_TYPES: ResourceType[] = ['chairs', 'fridge'];
+const VALID_RESOURCE_LOAN_STATUSES: ResourceLoanStatus[] = [
+  'pending',
+  'confirmed',
+  'returned',
+  'cancelled',
+  'rejected',
+];
+const VALID_FRIDGE_KOSHER_TAGS: FridgeKosherTag[] = [
+  '',
+  'pareve',
+  'dairy',
+  'meat',
+  'sealed_drinks',
+];
+
+export function rowToResourceLoan(row: string[]): ResourceLoan {
+  const rt = (row[1] ?? '').trim() as ResourceType;
+  const st = (row[13] ?? '').trim() as ResourceLoanStatus;
+  const kt = (row[6] ?? '').trim() as FridgeKosherTag;
+  const pickupNuki = (row[18] ?? 'not_required').trim() as NukiStatus;
+  const returnNuki = (row[21] ?? 'not_required').trim() as NukiStatus;
+  return {
+    loan_id: row[0] ?? '',
+    resource_type: VALID_RESOURCE_TYPES.includes(rt) ? rt : 'chairs',
+    resident_id: row[2] ?? '',
+    apartment: row[3] ?? '',
+    resident_name: row[4] ?? '',
+    quantity: Math.max(1, toNum(row[5], 1)),
+    kosher_tag: VALID_FRIDGE_KOSHER_TAGS.includes(kt) ? kt : '',
+    pickup_date: row[7] ?? '',
+    pickup_time: row[8] ?? '',
+    return_date: row[9] ?? '',
+    return_time: row[10] ?? '',
+    start_iso: row[11] ?? '',
+    end_iso: row[12] ?? '',
+    status: VALID_RESOURCE_LOAN_STATUSES.includes(st) ? st : 'confirmed',
+    notes: row[14] ?? '',
+    admin_notes: row[15] ?? '',
+    nuki_pickup_auth_id: row[16] ?? '',
+    nuki_pickup_code: row[17] ?? '',
+    nuki_pickup_status: pickupNuki || 'not_required',
+    nuki_return_auth_id: row[19] ?? '',
+    nuki_return_code: row[20] ?? '',
+    nuki_return_status: returnNuki || 'not_required',
+    returned_at: row[22] ?? '',
+    returned_by: row[23] ?? '',
+    overdue_alert_sent: toBool(row[24], false),
+    created_at: row[25] ?? '',
+    updated_at: row[26] ?? '',
+  };
+}
+
+export function resourceLoanToRow(l: ResourceLoan): string[] {
+  return [
+    l.loan_id,
+    l.resource_type,
+    l.resident_id,
+    l.apartment,
+    l.resident_name,
+    String(l.quantity),
+    l.kosher_tag ?? '',
+    l.pickup_date,
+    l.pickup_time,
+    l.return_date,
+    l.return_time,
+    l.start_iso,
+    l.end_iso,
+    l.status,
+    l.notes,
+    l.admin_notes,
+    l.nuki_pickup_auth_id,
+    l.nuki_pickup_code,
+    l.nuki_pickup_status,
+    l.nuki_return_auth_id,
+    l.nuki_return_code,
+    l.nuki_return_status,
+    l.returned_at,
+    l.returned_by,
+    String(l.overdue_alert_sent),
+    l.created_at,
+    l.updated_at,
   ];
 }

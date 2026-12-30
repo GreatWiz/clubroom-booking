@@ -10,6 +10,7 @@ import {
   KeyRound,
   FileText,
   ExternalLink,
+  Package,
   X,
 } from 'lucide-react';
 import type {
@@ -17,6 +18,7 @@ import type {
   BuildingSettings,
   PhotoCheckpoint,
   PublicCalendarEvent,
+  PublicResourceLoanEvent,
 } from '@/lib/types';
 import { compressImageFile } from '@/lib/client/image-compress';
 import { apiFetch, resolveRulesPdfUrl } from '@/lib/client/api';
@@ -30,6 +32,7 @@ import {
   localDateTimeToUtcIso,
   timeToMinutes,
 } from '@/lib/bookings/rules';
+import { FRIDGE_KOSHER_TAG_HE } from '@/lib/i18n/he';
 import { useTexts } from '@/components/TextsContext';
 
 interface AuthMe {
@@ -95,6 +98,7 @@ export default function HomePage() {
   const [auth, setAuth] = useState<AuthMe>({ authenticated: false });
   const [settings, setSettings] = useState<BuildingSettings | null>(null);
   const [calendar, setCalendar] = useState<PublicCalendarEvent[]>([]);
+  const [activeResources, setActiveResources] = useState<PublicResourceLoanEvent[]>([]);
   const [myBookings, setMyBookings] = useState<Booking[]>([]);
   const [loadedAtMs, setLoadedAtMs] = useState<number>(0);
   const [checkpoints, setCheckpoints] = useState<PhotoCheckpoint[]>([]);
@@ -123,6 +127,7 @@ export default function HomePage() {
       setAuth({ authenticated: Boolean(meData.authenticated), resident: meData.resident });
       setSettings(calData.settings);
       setCalendar(calData.calendar || []);
+      setActiveResources(calData.activeResources || []);
       setMyBookings(calData.myBookings || []);
       setLoadedAtMs(Date.now());
       setCheckpoints(calData.checkpoints || []);
@@ -252,6 +257,26 @@ export default function HomePage() {
     return isWithinShortNoticeWindow(startIso, settings, new Date(loadedAtMs));
   }, [settings, loadedAtMs, selectedDate, effectiveStartTime]);
 
+  const overlappingResources = useMemo(() => {
+    if (!settings || !selectedEndOption || activeResources.length === 0) return [];
+    const startMs = Date.parse(
+      localDateTimeToUtcIso(selectedDate, effectiveStartTime, settings.timezone)
+    );
+    const endMs = Date.parse(
+      localDateTimeToUtcIso(
+        selectedEndOption.endDate,
+        selectedEndOption.endTime,
+        settings.timezone
+      )
+    );
+    if (!Number.isFinite(startMs) || !Number.isFinite(endMs)) return [];
+    return activeResources.filter((r) => {
+      const rStart = Date.parse(r.start_iso);
+      const rEnd = Math.max(Date.parse(r.end_iso), loadedAtMs);
+      return Number.isFinite(rStart) && Number.isFinite(rEnd) && rStart < endMs && startMs < rEnd;
+    });
+  }, [settings, selectedEndOption, selectedDate, effectiveStartTime, activeResources, loadedAtMs]);
+
   function openOrderModal() {
     setFormError('');
     setCreatedBooking(null);
@@ -344,6 +369,22 @@ export default function HomePage() {
           </Link>
         )}
       </div>
+
+      {settings?.module_resources_enabled !== false && (
+        <Link
+          href="/resources"
+          className="card-subtle row-between"
+          style={{ textDecoration: 'none', padding: '10px 14px' }}
+        >
+          <div className="row" style={{ gap: 8, fontSize: 13.5 }}>
+            <Package size={16} color="var(--primary)" />
+            <span>{t('resources.clubroomBanner')}</span>
+          </div>
+          <span style={{ fontSize: 13, fontWeight: 700, color: 'var(--primary)' }}>
+            לכיסאות ומקרר ←
+          </span>
+        </Link>
+      )}
 
       {loading ? (
         <div className="card" style={{ textAlign: 'center', padding: 48, color: 'var(--ink-muted)' }}>
@@ -590,6 +631,34 @@ export default function HomePage() {
                 {hasOngoingBooking && isSelectedShortNotice && (
                   <div className="alert alert-info">
                     {t('order.shortNoticeBadge', { days: settings.short_notice_window_days })}
+                  </div>
+                )}
+                {overlappingResources.length > 0 && (
+                  <div className="alert alert-warn" style={{ fontSize: 13 }}>
+                    <strong>שימו לב לציוד ומקרר המועדון במועד זה: </strong>
+                    {(() => {
+                      const chairsOut = overlappingResources
+                        .filter((r) => r.resource_type === 'chairs')
+                        .reduce((acc, r) => acc + r.quantity, 0);
+                      const fridgeItems = overlappingResources.filter(
+                        (r) => r.resource_type === 'fridge'
+                      );
+                      const parts: string[] = [];
+                      if (chairsOut > 0) {
+                        parts.push(
+                          `${chairsOut} כיסאות מושאלים לדיירים (נשמרו לפחות ${settings.chairs_reserved_for_clubroom} כיסאות במועדון)`
+                        );
+                      }
+                      if (fridgeItems.length > 0) {
+                        const tags = fridgeItems
+                          .map((f) => FRIDGE_KOSHER_TAG_HE[f.kosher_tag] || 'כללי')
+                          .join(', ');
+                        parts.push(
+                          `${fridgeItems.length} פריטים של דיירים שמורים במקרר (${tags}) — נא להשאיר מסומנים`
+                        );
+                      }
+                      return parts.join(' · ');
+                    })()}
                   </div>
                 )}
 

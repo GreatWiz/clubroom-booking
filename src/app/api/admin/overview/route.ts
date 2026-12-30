@@ -4,9 +4,11 @@ import { isErrorResponse, requireAdmin } from '@/lib/auth/guards';
 import { suspendResidentAccess } from '@/lib/bookings/service';
 import { serverText } from '@/lib/i18n/server-texts';
 import { getRepository } from '@/lib/sheets/repository';
+import { SHEET_TABS } from '@/lib/sheets/schema';
 import { getNukiClient } from '@/lib/nuki/client';
 import { getConfig } from '@/lib/config';
 import { computeUsageStatsBundle } from '@/lib/stats/usage-stats';
+import { isLoanActive, isLoanOverdue } from '@/lib/resources/rules';
 
 const patchSettingsSchema = z.object({
   type: z.literal('settings'),
@@ -39,9 +41,19 @@ const patchSettingsSchema = z.object({
     proof_retention_days: z.coerce.number().int().min(1).max(90).optional(),
     lease_expiry_warning_days: z.coerce.number().int().min(1).max(90).optional(),
     module_registry_enabled: z.boolean().optional(),
+    module_resources_enabled: z.boolean().optional(),
     module_maintenance_enabled: z.boolean().optional(),
     module_notices_enabled: z.boolean().optional(),
     module_polls_enabled: z.boolean().optional(),
+    chairs_total_inventory: z.coerce.number().int().min(0).max(500).optional(),
+    chairs_reserved_for_clubroom: z.coerce.number().int().min(0).max(500).optional(),
+    chairs_max_per_apartment: z.coerce.number().int().min(1).max(200).optional(),
+    chairs_max_loan_hours: z.coerce.number().int().min(1).max(336).optional(),
+    fridge_max_concurrent_slots: z.coerce.number().int().min(0).max(20).optional(),
+    fridge_max_loan_hours: z.coerce.number().int().min(1).max(336).optional(),
+    resource_nuki_access_enabled: z.boolean().optional(),
+    resource_nuki_window_minutes: z.coerce.number().int().min(15).max(60).optional(),
+    resource_handover_instructions: z.string().max(400).optional(),
   }),
 });
 
@@ -71,33 +83,54 @@ export async function GET() {
   if (isErrorResponse(auth)) return auth;
 
   const repo = getRepository();
-  const [settings, residents, bookings, checkpoints, photos, auditLogs, lockHealth, requests, credentials] =
-    await Promise.all([
-      repo.getSettings(),
-      repo.listResidents(),
-      repo.listBookings(),
-      repo.listCheckpoints(),
-      repo.listPhotos(),
-      repo.listAuditLogs(100),
-      getNukiClient()
-        .getLockHealth()
-        .catch((err) => ({
-          configured: true,
-          mockMode: false,
-          smartlockId: getConfig().NUKI_SMARTLOCK_ID || '',
-          name: 'Unreachable Nuki Lock',
-          online: false,
-          batteryCharge: null,
-          batteryCritical: false,
-          keypadPaired: false,
-          activeAuthCount: 0,
-          stateName: `Error: ${String(err)}`,
-        })),
-      repo.listRegistrationRequests(),
-      repo.listAccessCredentials(),
-    ]);
+  await repo.prefetchTabs?.([
+    SHEET_TABS.SETTINGS,
+    SHEET_TABS.RESIDENTS,
+    SHEET_TABS.BOOKINGS,
+    SHEET_TABS.REGISTRATION_REQUESTS,
+    SHEET_TABS.ACCESS_CREDENTIALS,
+    SHEET_TABS.RESOURCE_LOANS,
+  ]);
+  const [
+    settings,
+    residents,
+    bookings,
+    checkpoints,
+    photos,
+    auditLogs,
+    lockHealth,
+    requests,
+    credentials,
+    resourceLoans,
+  ] = await Promise.all([
+    repo.getSettings(),
+    repo.listResidents(),
+    repo.listBookings(),
+    repo.listCheckpoints(),
+    repo.listPhotos(),
+    repo.listAuditLogs(100),
+    getNukiClient()
+      .getLockHealth()
+      .catch((err) => ({
+        configured: true,
+        mockMode: false,
+        smartlockId: getConfig().NUKI_SMARTLOCK_ID || '',
+        name: 'Unreachable Nuki Lock',
+        online: false,
+        batteryCharge: null,
+        batteryCritical: false,
+        keypadPaired: false,
+        activeAuthCount: 0,
+        stateName: `Error: ${String(err)}`,
+      })),
+    repo.listRegistrationRequests(),
+    repo.listAccessCredentials(),
+    repo.listResourceLoans(),
+  ]);
 
   const sortedBookings = [...bookings].sort((a, b) => b.start_iso.localeCompare(a.start_iso));
+  const now = new Date();
+  const sortedLoans = [...resourceLoans].sort((a, b) => b.start_iso.localeCompare(a.start_iso));
   const stats = computeUsageStatsBundle({
     bookings,
     residents,
@@ -112,6 +145,10 @@ export async function GET() {
       (c) => c.status === 'approved_to_provision' || c.status === 'pending_revocation'
     ).length,
   };
+  const resourceCounts = {
+    active: resourceLoans.filter((l) => isLoanActive(l)).length,
+    overdue: resourceLoans.filter((l) => isLoanOverdue(l, now)).length,
+  };
 
   return NextResponse.json(
     {
@@ -122,12 +159,14 @@ export async function GET() {
       settings,
       residents,
       bookings: sortedBookings,
+      resourceLoans: sortedLoans,
       checkpoints,
       photos,
       auditLogs,
       lockHealth,
       stats,
       registryCounts,
+      resourceCounts,
     },
     { headers: { 'Cache-Control': 'private, no-store' } }
   );

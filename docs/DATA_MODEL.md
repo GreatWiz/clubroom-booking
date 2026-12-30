@@ -1,12 +1,12 @@
 # Data Model, Google Sheets Schema & Binary Storage
 
-The production database is a single **Google Sheet** with **11 tabs** (bootstrapped via `npm run sheet:init`), paired with a **private Google Drive folder** for compressed inspection photos, registration proofs, and the admin-uploaded Rules PDF.
+The production database is a single **Google Sheet** with **12 tabs** (bootstrapped via `npm run sheet:init`), paired with a **private Google Drive folder** for compressed inspection photos, registration proofs, and the admin-uploaded Rules PDF.
 
 All TypeScript interfaces live in [`src/lib/types.ts`](../src/lib/types.ts), and row serialization lives in [`src/lib/sheets/schema.ts`](../src/lib/sheets/schema.ts).
 
 ---
 
-## Google Sheets Tabs (11 Tabs)
+## Google Sheets Tabs (12 Tabs)
 
 ### 1. `Residents`
 Allowlist of authorized residents and committee admins. Only rows with `status = active` can log in.
@@ -114,6 +114,9 @@ Active, queued, and historical credentials per apartment & gate (`credential_id`
 
 ### 11. `RegistrationRequests`
 Queue for OTP-verified self-registration, owner-initiated tenant onboarding, and intercom/PalGate access change requests (`request_id`, `request_type`, `apartment`, `applicant_name`, `applicant_email`, `applicant_phone`, `claimed_role`, `lease_start`, `lease_end`, `requested_clubroom`, `requested_intercom_json`, `requested_parking_json`, `replaces_credential_ids`, `proof_file_id`, `proof_type`, `owner_approval_status`, `owner_approved_by`, `committee_status`, `reviewed_by`, `review_note`, `created_at`, `updated_at`).
+
+### 12. `ResourceLoans`
+Standalone chair lending & Club Room fridge reservations (`A:AA` — 27 columns): `loan_id`, `resource_type` (`chairs` \| `fridge`), `resident_id`, `apartment`, `resident_name`, `quantity`, `kosher_tag` (`""` \| `pareve` \| `dairy` \| `meat` \| `sealed_drinks`), `pickup_date`, `pickup_time`, `return_date`, `return_time`, `start_iso`, `end_iso`, `status` (`pending` \| `confirmed` \| `returned` \| `cancelled` \| `rejected`), `notes`, `admin_notes`, `nuki_pickup_auth_id`, `nuki_pickup_code`, `nuki_pickup_status`, `nuki_return_auth_id`, `nuki_return_code`, `nuki_return_status`, `returned_at`, `returned_by`, `overdue_alert_sent`, `created_at`, `updated_at`. Controlled by `Settings` keys `module_resources_enabled`, `chairs_total_inventory`, `chairs_reserved_for_clubroom`, `chairs_max_per_apartment`, `chairs_max_loan_hours`, `fridge_max_concurrent_slots`, `fridge_max_loan_hours`, `resource_nuki_access_enabled` (default `false`), `resource_nuki_window_minutes`, and `resource_handover_instructions`.
 
 *(Note: `Residents` was extended with backward-compatible trailing columns `J–O`: `occupancy_role`, `clubroom_enabled`, `lease_start_date`, `lease_end_date`, `verified_by`, `updated_at`, and `status` now supports `moved_out`.)*
 

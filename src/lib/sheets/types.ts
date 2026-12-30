@@ -9,6 +9,7 @@ import type {
   PhotoCheckpoint,
   RegistrationRequest,
   Resident,
+  ResourceLoan,
 } from '@/lib/types';
 
 export interface DataRepository {
@@ -67,6 +68,12 @@ export interface DataRepository {
   listRegistrationRequests(options?: { fresh?: boolean }): Promise<RegistrationRequest[]>;
   findRegistrationRequestById(requestId: string): Promise<RegistrationRequest | null>;
   upsertRegistrationRequest(request: RegistrationRequest): Promise<RegistrationRequest>;
+
+  // Shared Resources (Chair Lending & Fridge Use)
+  listResourceLoans(options?: { fresh?: boolean }): Promise<ResourceLoan[]>;
+  findResourceLoanById(loanId: string): Promise<ResourceLoan | null>;
+  createResourceLoan(loan: ResourceLoan): Promise<ResourceLoan>;
+  updateResourceLoan(loanId: string, patch: Partial<ResourceLoan>): Promise<ResourceLoan>;
 
   /** Optional single-call batch prefetch for Google Sheets quota optimization. */
   prefetchTabs?(tabs: string[]): Promise<void>;

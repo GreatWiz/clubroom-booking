@@ -22,6 +22,8 @@ import {
   BarChart3,
   Download,
   AlertTriangle,
+  Package,
+  CheckCircle2,
 } from 'lucide-react';
 import type {
   AuditLogEntry,
@@ -30,13 +32,16 @@ import type {
   InspectionPhoto,
   PhotoCheckpoint,
   Resident,
+  ResourceLoan,
   UsageStatsBundle,
 } from '@/lib/types';
 import type { NukiLockHealth } from '@/lib/nuki/client';
 import { apiFetch, resolvePhotoSrc, resolveRulesPdfUrl } from '@/lib/client/api';
 import {
+  FRIDGE_KOSHER_TAG_HE,
   NUKI_MODE_HE,
   RESIDENT_STATUS_HE,
+  RESOURCE_LOAN_STATUS_HE,
   REVIEW_STATUS_HE,
   ROLE_HE,
   STAGE_HE,
@@ -49,6 +54,7 @@ import { AdminRegistrySection } from '@/components/AdminRegistrySection';
 
 type AdminTab =
   | 'overview'
+  | 'resources'
   | 'requests'
   | 'provisioning'
   | 'directory'
@@ -65,6 +71,11 @@ interface AdminOverviewData {
   settings: BuildingSettings;
   residents: Resident[];
   bookings: Booking[];
+  resourceLoans?: ResourceLoan[];
+  resourceCounts?: {
+    active: number;
+    overdue: number;
+  };
   checkpoints: PhotoCheckpoint[];
   photos: InspectionPhoto[];
   auditLogs: AuditLogEntry[];
@@ -78,6 +89,7 @@ interface AdminOverviewData {
 
 const VALID_ADMIN_TABS: AdminTab[] = [
   'overview',
+  'resources',
   'requests',
   'provisioning',
   'directory',
@@ -101,6 +113,7 @@ export default function AdminDashboardPage() {
   const [editSettings, setEditSettings] = useState<BuildingSettings | null>(null);
   const [selectedBookingId, setSelectedBookingId] = useState<string>('');
   const [pdfVersion, setPdfVersion] = useState(0);
+  const [loadedAtMs, setLoadedAtMs] = useState<number>(0);
   const pdfInputRef = useRef<HTMLInputElement | null>(null);
 
   // Externalized texts editor state
@@ -126,6 +139,7 @@ export default function AdminDashboardPage() {
         return;
       }
       setData(json);
+      setLoadedAtMs(Date.now());
       setEditCheckpoints(json.checkpoints || []);
       setEditSettings(json.settings);
       if (!selectedBookingId && json.bookings?.[0]) {
@@ -200,11 +214,32 @@ export default function AdminDashboardPage() {
       if (res.ok) {
         const s = json.summary;
         showToast(
-          `הסנכרון הושלם: ${s.scheduledInvitesIssued} הזמנות Nuki, ${s.postBookingRemindersSent} תזכורות יציאה, ${s.overduePhotosFlagged} התראות איחור, ${s.leaseWarningsSent ?? 0} תזכורות שכירות, ${s.proofsPurged ?? 0} אסמכתאות נמחקו.`
+          `הסנכרון הושלם: ${s.scheduledInvitesIssued} הזמנות Nuki, ${s.postBookingRemindersSent} תזכורות יציאה, ${s.overduePhotosFlagged} התראות איחור, ${s.leaseWarningsSent ?? 0} תזכורות שכירות, ${s.proofsPurged ?? 0} אסמכתאות נמחקו, ${s.resourceNukiIssued ?? 0} קודי ציוד, ${s.resourceOverdueAlertsSent ?? 0} התראות החזרת ציוד.`
         );
         await load();
       } else {
         showToast(json.error || 'הרצת הסנכרון נכשלה.');
+      }
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleResourceLoanAction(loanId: string, action: 'cancel' | 'mark_returned') {
+    if (action === 'cancel' && !confirm('לבטל את השאלת הציוד/המקרר?')) return;
+    setBusy(true);
+    try {
+      const res = await apiFetch(`/api/resources/${loanId}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action }),
+      });
+      const json = await res.json();
+      if (res.ok) {
+        showToast(action === 'mark_returned' ? 'סומן כהוחזר / פונה בהצלחה.' : 'ההשאלה בוטלה.');
+        await load();
+      } else {
+        showToast(json.error || 'הפעולה נכשלה.');
       }
     } finally {
       setBusy(false);
@@ -466,11 +501,19 @@ export default function AdminDashboardPage() {
         )}
       </div>
 
-      {/* Unified Committee Console Tabs (Club Room + Building Registry & PalGate) */}
+      {/* Unified Committee Console Tabs (Club Room + Resources + Building Registry & PalGate) */}
       <div className="tabs" role="tablist">
         {(
           [
             ['overview', t('admin.tabBookings', { count: pendingBookings.length })],
+            [
+              'resources',
+              (data.resourceCounts?.overdue ?? 0) > 0
+                ? `${t('admin.tabResources')} (${data.resourceCounts!.overdue} באיחור)`
+                : (data.resourceCounts?.active ?? 0) > 0
+                  ? `${t('admin.tabResources')} (${data.resourceCounts!.active})`
+                  : t('admin.tabResources'),
+            ],
             [
               'requests',
               (data.registryCounts?.pendingRequests ?? 0) > 0
@@ -506,6 +549,155 @@ export default function AdminDashboardPage() {
           </button>
         ))}
       </div>
+
+      {/* RESOURCES TAB: CHAIRS & FRIDGE */}
+      {tab === 'resources' && (
+        <section className="card stack-md">
+          <div className="row-between">
+            <div>
+              <h2 style={{ margin: 0, fontSize: 18 }}>
+                <Package size={18} style={{ verticalAlign: 'text-bottom', marginLeft: 6 }} />
+                מעקב השאלת כיסאות ושימוש במקרר
+              </h2>
+              <p className="page-subtitle">
+                מלאי כיסאות: {data.settings.chairs_total_inventory} (שמור למועדון:{' '}
+                {data.settings.chairs_reserved_for_clubroom}) · מקומות מקרר:{' '}
+                {data.settings.fridge_max_concurrent_slots} ·{' '}
+                {data.settings.resource_nuki_access_enabled && data.settings.nuki_mode === 'keypad_pin'
+                  ? `קוד Nuki זמני פעיל (${data.settings.resource_nuki_window_minutes} דק׳)`
+                  : 'מסירה ידנית (ללא קוד Nuki)'}
+              </p>
+            </div>
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              onClick={() => setTab('settings')}
+            >
+              הגדרות מלאי ו-Nuki
+            </button>
+          </div>
+
+          {(data.resourceLoans ?? []).length === 0 ? (
+            <div className="card-subtle" style={{ textAlign: 'center', padding: 28, color: 'var(--ink-muted)' }}>
+              אין עדיין השאלות כיסאות או שריוני מקרר.
+            </div>
+          ) : (
+            <div className="stack-sm">
+              {[...(data.resourceLoans ?? [])]
+                .sort((a, b) => {
+                  const aActive = a.status === 'confirmed' || a.status === 'pending';
+                  const bActive = b.status === 'confirmed' || b.status === 'pending';
+                  const aOverdue = aActive && loadedAtMs > 0 && Date.parse(a.end_iso) < loadedAtMs;
+                  const bOverdue = bActive && loadedAtMs > 0 && Date.parse(b.end_iso) < loadedAtMs;
+                  if (aOverdue !== bOverdue) return aOverdue ? -1 : 1;
+                  if (aActive !== bActive) return aActive ? -1 : 1;
+                  return b.start_iso.localeCompare(a.start_iso);
+                })
+                .map((loan) => {
+                  const active = loan.status === 'confirmed' || loan.status === 'pending';
+                  const overdue = active && loadedAtMs > 0 && Date.parse(loan.end_iso) < loadedAtMs;
+                  return (
+                    <div
+                      key={loan.loan_id}
+                      className="card-subtle row-between"
+                      style={
+                        overdue
+                          ? { borderColor: 'var(--danger)', background: 'rgba(185, 28, 28, 0.05)' }
+                          : undefined
+                      }
+                    >
+                      <div className="stack-xs">
+                        <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
+                          <strong>
+                            דירה {loan.apartment} · {loan.resident_name}
+                          </strong>
+                          <span className="badge badge-neutral">
+                            {loan.resource_type === 'chairs'
+                              ? `${loan.quantity} כיסאות`
+                              : `מקרר (${FRIDGE_KOSHER_TAG_HE[loan.kosher_tag] || 'כללי'})`}
+                          </span>
+                          <span
+                            className={`badge ${
+                              overdue
+                                ? 'badge-failed'
+                                : loan.status === 'confirmed'
+                                  ? 'badge-confirmed'
+                                  : loan.status === 'returned'
+                                    ? 'badge-ok'
+                                    : 'badge-neutral'
+                            }`}
+                          >
+                            {overdue ? 'באיחור להחזרה!' : RESOURCE_LOAN_STATUS_HE[loan.status]}
+                          </span>
+                        </div>
+                        <div style={{ fontSize: 12.5, color: 'var(--ink-muted)' }}>
+                          <span className="mono ltr">
+                            {loan.pickup_date} {loan.pickup_time} → {loan.return_date} {loan.return_time}
+                          </span>
+                          {(loan.nuki_pickup_status !== 'not_required' ||
+                            loan.nuki_return_status !== 'not_required') && (
+                            <span>
+                              {' '}
+                              · Nuki איסוף: {t(`status.nuki.${loan.nuki_pickup_status}`)} / החזרה:{' '}
+                              {t(`status.nuki.${loan.nuki_return_status}`)}
+                            </span>
+                          )}
+                          {loan.returned_at && (
+                            <span>
+                              {' '}
+                              · הוחזר ב-
+                              <span className="mono ltr">
+                                {new Date(loan.returned_at).toLocaleString('he-IL', {
+                                  dateStyle: 'short',
+                                  timeStyle: 'short',
+                                })}
+                              </span>
+                            </span>
+                          )}
+                        </div>
+                        {loan.notes && (
+                          <div style={{ fontSize: 12.5, color: 'var(--ink-muted)' }}>
+                            הערת דייר: {loan.notes}
+                          </div>
+                        )}
+                        {loan.admin_notes && (
+                          <div
+                            className="alert alert-warn"
+                            style={{ padding: '6px 10px', fontSize: 12.5, marginTop: 4 }}
+                          >
+                            <strong>הערת ועד / מערכת: </strong>
+                            {loan.admin_notes}
+                          </div>
+                        )}
+                      </div>
+
+                      {active && (
+                        <div className="row" style={{ gap: 6 }}>
+                          <button
+                            type="button"
+                            className="btn btn-primary btn-sm"
+                            disabled={busy}
+                            onClick={() => handleResourceLoanAction(loan.loan_id, 'mark_returned')}
+                          >
+                            <CheckCircle2 size={14} /> סמן כהוחזר
+                          </button>
+                          <button
+                            type="button"
+                            className="btn btn-danger btn-sm"
+                            disabled={busy}
+                            onClick={() => handleResourceLoanAction(loan.loan_id, 'cancel')}
+                          >
+                            <X size={14} /> בטל
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+            </div>
+          )}
+        </section>
+      )}
 
       {/* REGISTRY & PALGATE TABS */}
       {(tab === 'requests' || tab === 'provisioning' || tab === 'directory') && (
@@ -1359,6 +1551,198 @@ export default function AdminDashboardPage() {
                 />
                 <span>הצג מספרי דירות בלוח השנה</span>
               </label>
+            </div>
+
+            {/* Chair Lending & Fridge Use Settings */}
+            <div
+              className="stack-md"
+              style={{ paddingTop: 14, borderTop: '1px solid var(--border)' }}
+            >
+              <div className="row-between">
+                <h3 style={{ margin: 0, fontSize: 16 }}>
+                  <Package size={16} style={{ verticalAlign: 'text-bottom', marginLeft: 6 }} />
+                  השאלת כיסאות ושימוש במקרר
+                </h3>
+                <label className="row" style={{ fontSize: 13.5, cursor: 'pointer' }}>
+                  <input
+                    type="checkbox"
+                    checked={editSettings.module_resources_enabled}
+                    onChange={(e) =>
+                      setEditSettings({
+                        ...editSettings,
+                        module_resources_enabled: e.target.checked,
+                      })
+                    }
+                  />
+                  <span>הפעל מודול ציוד ומקרר</span>
+                </label>
+              </div>
+
+              <div className="form-grid-2">
+                <div className="field">
+                  <label className="label">סה״כ כיסאות במלאי</label>
+                  <input
+                    type="number"
+                    min={0}
+                    max={500}
+                    className="input"
+                    value={editSettings.chairs_total_inventory}
+                    onChange={(e) =>
+                      setEditSettings({
+                        ...editSettings,
+                        chairs_total_inventory: Math.max(0, Math.min(500, Number(e.target.value))),
+                      })
+                    }
+                  />
+                </div>
+                <div className="field">
+                  <label className="label">כיסאות שמורים בעת אירוע במועדון</label>
+                  <input
+                    type="number"
+                    min={0}
+                    max={500}
+                    className="input"
+                    value={editSettings.chairs_reserved_for_clubroom}
+                    onChange={(e) =>
+                      setEditSettings({
+                        ...editSettings,
+                        chairs_reserved_for_clubroom: Math.max(
+                          0,
+                          Math.min(500, Number(e.target.value))
+                        ),
+                      })
+                    }
+                  />
+                </div>
+                <div className="field">
+                  <label className="label">מקס׳ כיסאות לדירה</label>
+                  <input
+                    type="number"
+                    min={1}
+                    max={200}
+                    className="input"
+                    value={editSettings.chairs_max_per_apartment}
+                    onChange={(e) =>
+                      setEditSettings({
+                        ...editSettings,
+                        chairs_max_per_apartment: Math.max(1, Math.min(200, Number(e.target.value))),
+                      })
+                    }
+                  />
+                </div>
+                <div className="field">
+                  <label className="label">מקס׳ שעות השאלת כיסאות</label>
+                  <input
+                    type="number"
+                    min={1}
+                    max={336}
+                    className="input"
+                    value={editSettings.chairs_max_loan_hours}
+                    onChange={(e) =>
+                      setEditSettings({
+                        ...editSettings,
+                        chairs_max_loan_hours: Math.max(1, Math.min(336, Number(e.target.value))),
+                      })
+                    }
+                  />
+                </div>
+                <div className="field">
+                  <label className="label">מקומות במקביל במקרר (0 = ללא מקרר)</label>
+                  <input
+                    type="number"
+                    min={0}
+                    max={20}
+                    className="input"
+                    value={editSettings.fridge_max_concurrent_slots}
+                    onChange={(e) =>
+                      setEditSettings({
+                        ...editSettings,
+                        fridge_max_concurrent_slots: Math.max(
+                          0,
+                          Math.min(20, Number(e.target.value))
+                        ),
+                      })
+                    }
+                  />
+                </div>
+                <div className="field">
+                  <label className="label">מקס׳ שעות שימוש במקרר</label>
+                  <input
+                    type="number"
+                    min={1}
+                    max={168}
+                    className="input"
+                    value={editSettings.fridge_max_loan_hours}
+                    onChange={(e) =>
+                      setEditSettings({
+                        ...editSettings,
+                        fridge_max_loan_hours: Math.max(1, Math.min(168, Number(e.target.value))),
+                      })
+                    }
+                  />
+                </div>
+              </div>
+
+              <div className="form-grid-2">
+                <label className="row" style={{ fontSize: 13.5, cursor: 'pointer' }}>
+                  <input
+                    id="toggle-resource-nuki"
+                    type="checkbox"
+                    checked={editSettings.resource_nuki_access_enabled}
+                    onChange={(e) =>
+                      setEditSettings({
+                        ...editSettings,
+                        resource_nuki_access_enabled: e.target.checked,
+                      })
+                    }
+                  />
+                  <span>הנפקת קוד Nuki זמני לאיסוף והחזרה (ברירת מחדל: כבוי)</span>
+                </label>
+
+                <div className="field">
+                  <label className="label">חלון קוד Nuki זמני (15–60 דקות)</label>
+                  <input
+                    type="number"
+                    min={15}
+                    max={60}
+                    className="input"
+                    disabled={!editSettings.resource_nuki_access_enabled}
+                    value={editSettings.resource_nuki_window_minutes}
+                    onChange={(e) =>
+                      setEditSettings({
+                        ...editSettings,
+                        resource_nuki_window_minutes: Math.max(
+                          15,
+                          Math.min(60, Number(e.target.value))
+                        ),
+                      })
+                    }
+                  />
+                </div>
+              </div>
+
+              {editSettings.resource_nuki_access_enabled &&
+                editSettings.nuki_mode !== 'keypad_pin' && (
+                  <div className="alert alert-warn" style={{ fontSize: 13 }}>
+                    שים/י לב: הנפקת קוד Nuki זמני לציוד פועלת רק כאשר שיטת מפתח Nuki מוגדרת על
+                    ״קודן Nuki — קוד 6 ספרות״.
+                  </div>
+                )}
+
+              <div className="field">
+                <label className="label">הנחיות איסוף והחזרה לדיירים</label>
+                <input
+                  className="input"
+                  maxLength={400}
+                  value={editSettings.resource_handover_instructions}
+                  onChange={(e) =>
+                    setEditSettings({
+                      ...editSettings,
+                      resource_handover_instructions: e.target.value,
+                    })
+                  }
+                />
+              </div>
             </div>
 
             <div>

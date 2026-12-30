@@ -21,16 +21,16 @@ import {
   type SheetSnapshotData,
   type SheetTabName,
 } from '../src/lib/sheets/archive';
-import { SHEET_TABS, auditToRow } from '../src/lib/sheets/schema';
+import { SHEET_TABS, auditToRow, getTabLastCol } from '../src/lib/sheets/schema';
 import { UpstashRateLimitStore, withDistributedLock } from '../src/lib/security/rate-limit';
 
 function printHelp() {
   console.log(`
 Yearly Google Sheet Archive & Prune Tool (npm run sheet:archive)
 
-Creates a verified, privacy-redacted full 11-tab backup snapshot BEFORE pruning
-only closed historical rows from Bookings, InspectionPhotos, RegistrationRequests,
-AuditLog (and optionally old revoked/rejected AccessCredentials).
+Creates a verified, privacy-redacted full 12-tab backup snapshot BEFORE pruning
+only closed historical rows from Bookings, ResourceLoans, InspectionPhotos,
+RegistrationRequests, AuditLog (and optionally old revoked/rejected AccessCredentials).
 
 Live master tabs (Residents, Apartments, active/pending AccessCredentials,
 Settings, PhotoCheckpoints, Texts) are NEVER pruned.
@@ -57,7 +57,7 @@ Options:
 `);
 }
 
-/** Full-content SHA-256 fingerprint over all 11 tabs so even in-place cell edits abort cleanly. */
+/** Full-content SHA-256 fingerprint over all 12 tabs so even in-place cell edits abort cleanly. */
 function buildSnapshotFingerprint(snapshot: SheetSnapshotData): string {
   return crypto
     .createHash('sha256')
@@ -82,7 +82,7 @@ async function readAllTabs(
   if (presentTabs.length > 0) {
     const res = await sheets.spreadsheets.values.batchGet({
       spreadsheetId,
-      ranges: presentTabs.map((t) => `${t}!A2:Z`),
+      ranges: presentTabs.map((t) => `${t}!A2:${getTabLastCol(t)}`),
     });
     const valueRanges = res.data.valueRanges ?? [];
     presentTabs.forEach((tab, idx) => {
@@ -147,7 +147,7 @@ async function writeArchiveToGoogleSheet(
   force = false
 ): Promise<void> {
   const meta = await sheets.spreadsheets.get({ spreadsheetId: archiveSpreadsheetId });
-  const sheetByTitle = new Map<string, { sheetId: number; rowCount: number }>();
+  const sheetByTitle = new Map<string, { sheetId: number; rowCount: number; columnCount: number }>();
   for (const s of meta.data.sheets ?? []) {
     const title = s.properties?.title;
     const sheetId = s.properties?.sheetId;
@@ -155,6 +155,7 @@ async function writeArchiveToGoogleSheet(
       sheetByTitle.set(title, {
         sheetId,
         rowCount: s.properties?.gridProperties?.rowCount ?? 1000,
+        columnCount: s.properties?.gridProperties?.columnCount ?? 26,
       });
     }
   }
@@ -162,24 +163,28 @@ async function writeArchiveToGoogleSheet(
   const structureRequests: sheets_v4.Schema$Request[] = [];
   for (const tab of ALL_TAB_ORDER) {
     const neededRows = Math.max(1000, (snapshot.tabs[tab]?.length ?? 0) + 10);
+    const neededCols = Math.max(26, snapshot.headers[tab]?.length ?? 26);
     const existing = sheetByTitle.get(tab);
     if (!existing) {
       structureRequests.push({
         addSheet: {
           properties: {
             title: tab,
-            gridProperties: { frozenRowCount: 1, rowCount: neededRows },
+            gridProperties: { frozenRowCount: 1, rowCount: neededRows, columnCount: neededCols },
           },
         },
       });
-    } else if (existing.rowCount < neededRows) {
+    } else if (existing.rowCount < neededRows || existing.columnCount < neededCols) {
       structureRequests.push({
         updateSheetProperties: {
           properties: {
             sheetId: existing.sheetId,
-            gridProperties: { rowCount: neededRows },
+            gridProperties: {
+              rowCount: Math.max(existing.rowCount, neededRows),
+              columnCount: Math.max(existing.columnCount, neededCols),
+            },
           },
-          fields: 'gridProperties.rowCount',
+          fields: 'gridProperties.rowCount,gridProperties.columnCount',
         },
       });
     }
@@ -198,12 +203,12 @@ async function writeArchiveToGoogleSheet(
     if (existingPresent.length > 0) {
       await sheets.spreadsheets.values.batchClear({
         spreadsheetId: archiveSpreadsheetId,
-        requestBody: { ranges: existingPresent.map((t) => `${t}!A2:Z`) },
+        requestBody: { ranges: existingPresent.map((t) => `${t}!A2:${getTabLastCol(t)}`) },
       });
     }
   }
 
-  // Write headers + sanitized rows across all 11 tabs in one batchUpdate (0 SA Drive quota!)
+  // Write headers + sanitized rows across all 12 tabs in one batchUpdate (0 SA Drive quota!)
   await sheets.spreadsheets.values.batchUpdate({
     spreadsheetId: archiveSpreadsheetId,
     requestBody: {

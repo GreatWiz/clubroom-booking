@@ -58,24 +58,11 @@ export async function syncApartmentStats(now = new Date()): Promise<void> {
   }
 }
 
-// In-process queue (cheap, avoids lock polling within one instance) + a distributed lock in the
-// shared store so parallel requests on different serverless instances can't double-book (SEC-10).
-let bookingLockChain = Promise.resolve();
-
-async function withBookingLock<T>(fn: () => Promise<T>): Promise<T> {
-  let release!: () => void;
-  const next = new Promise<void>((resolve) => {
-    release = resolve;
-  });
-  const prev = bookingLockChain;
-  bookingLockChain = prev.then(() => next);
-  await prev;
-  try {
-    return await withDistributedLock('booking', fn);
-  } finally {
-    release();
-  }
-}
+import { withBookingLock } from '@/lib/bookings/lock';
+import {
+  handleResidentSuspendedResources,
+  revokeCollidingResourcePinsForBooking,
+} from '@/lib/resources/service';
 
 /** Photos may be uploaded until this long after the booking ends (SEC-12). */
 const PHOTO_UPLOAD_GRACE_MS = 48 * 60 * 60 * 1000;
@@ -92,8 +79,8 @@ export async function createBookingForResident(
   resident: Resident,
   candidate: CreateBookingCandidate
 ): Promise<{ booking?: Booking; error?: string }> {
-  return withBookingLock(async () => {
-    const repo = getRepository();
+  const repo = getRepository();
+  const lockedResult = await withBookingLock(async () => {
     const [settings, existingBookings, customTexts] = await Promise.all([
       repo.getSettings(),
       // Fresh read inside the lock: never validate against a stale per-instance cache.
@@ -181,6 +168,30 @@ export async function createBookingForResident(
     };
 
     await repo.createBooking(booking);
+
+    // Bidirectional single-door security: revoke any OTHER apartment's colliding chair/fridge Nuki PINs
+    let collisionNotifyCallbacks: Array<() => Promise<void>> = [];
+    if (booking.status === 'confirmed') {
+      try {
+        const collision = await revokeCollidingResourcePinsForBooking(
+          booking,
+          settings,
+          resident.resident_id,
+          new Date(nowIso)
+        );
+        collisionNotifyCallbacks = collision.notifyCallbacks;
+      } catch (err) {
+        await repo.appendAudit({
+          timestamp: nowIso,
+          actor_id: resident.resident_id,
+          action: 'RESOURCE_COLLISION_CHECK_FAILED',
+          booking_id: booking.booking_id,
+          status: 'error',
+          details: String(err),
+        });
+      }
+    }
+
     await repo.appendAudit({
       timestamp: nowIso,
       actor_id: resident.resident_id,
@@ -191,33 +202,47 @@ export async function createBookingForResident(
     });
     await syncApartmentStats();
 
-    // Fire notifications
-    if (booking.status === 'confirmed') {
-      await sendBookingConfirmedNotification(resident, booking, settings);
-      if (booking.nuki_status === 'failed') {
-        const residents = await repo.listResidents();
-        const admins = residents.filter((r) => r.role === 'admin');
-        await sendAdminAlertNotification(
-          admins,
-          `Nuki Key Failed for ${booking.booking_id}`,
-          `Booking for Apt ${booking.apartment} (${booking.date} ${booking.start_time}-${booking.end_time}) was confirmed, but Nuki key provisioning failed. Open the Admin Dashboard to retry.`,
-          settings
-        );
-      }
-    } else {
-      await sendBookingPendingNotification(resident, booking, settings);
+    return { booking, settings, collisionNotifyCallbacks };
+  });
+
+  // Note: `createBookingForResident` wraps the inner locked result so emails run outside the lock!
+  if (lockedResult.error || !lockedResult.booking || !lockedResult.settings) {
+    return { error: lockedResult.error };
+  }
+  const { booking, settings, collisionNotifyCallbacks = [] } = lockedResult;
+
+  for (const cb of collisionNotifyCallbacks) {
+    try {
+      await cb();
+    } catch {
+      // non-fatal
+    }
+  }
+  if (booking.status === 'confirmed') {
+    await sendBookingConfirmedNotification(resident, booking, settings);
+    if (booking.nuki_status === 'failed') {
       const residents = await repo.listResidents();
       const admins = residents.filter((r) => r.role === 'admin');
       await sendAdminAlertNotification(
         admins,
-        `New Approval Request: Apt ${booking.apartment} (${booking.date})`,
-        `${resident.full_name} (Apt ${resident.apartment}) requested the Club Room on ${booking.date} from ${booking.start_time} to ${booking.end_time}.`,
+        `Nuki Key Failed for ${booking.booking_id}`,
+        `Booking for Apt ${booking.apartment} (${booking.date} ${booking.start_time}-${booking.end_time}) was confirmed, but Nuki key provisioning failed. Open the Admin Dashboard to retry.`,
         settings
       );
     }
+  } else {
+    await sendBookingPendingNotification(resident, booking, settings);
+    const residents = await repo.listResidents();
+    const admins = residents.filter((r) => r.role === 'admin');
+    await sendAdminAlertNotification(
+      admins,
+      `New Approval Request: Apt ${booking.apartment} (${booking.date})`,
+      `${resident.full_name} (Apt ${resident.apartment}) requested the Club Room on ${booking.date} from ${booking.start_time} to ${booking.end_time}.`,
+      settings
+    );
+  }
 
-    return { booking };
-  });
+  return { booking };
 }
 
 export async function approveOrRejectBooking(
@@ -228,110 +253,158 @@ export async function approveOrRejectBooking(
 ): Promise<Booking> {
   if (admin.role !== 'admin') throw new Error('Forbidden');
   const repo = getRepository();
-  const [booking, settings] = await Promise.all([
-    repo.findBookingById(bookingId),
-    repo.getSettings(),
-  ]);
-  if (!booking) throw new Error('Booking not found');
-  // Only pending requests can be decided (no approving cancelled/rejected bookings — SEC-17).
-  if (booking.status !== 'pending') throw new Error('Booking is not pending approval');
-  const owner = await repo.findResidentById(booking.resident_id);
 
-  if (decision === 'reject') {
-    let nukiStatus = booking.nuki_status;
-    if (booking.nuki_auth_id) {
+  const locked = await withBookingLock(async () => {
+    const [allBookings, settings] = await Promise.all([
+      repo.listBookings({ fresh: true }),
+      repo.getSettings(),
+    ]);
+    const booking = allBookings.find((b) => b.booking_id === bookingId);
+    if (!booking) throw new Error('Booking not found');
+    // Only pending requests can be decided (no approving cancelled/rejected bookings — SEC-17).
+    if (booking.status !== 'pending') throw new Error('Booking is not pending approval');
+    const owner = await repo.findResidentById(booking.resident_id);
+
+    if (decision === 'reject') {
+      let nukiStatus = booking.nuki_status;
+      if (booking.nuki_auth_id) {
+        try {
+          await getNukiClient().revokeAccess(booking.nuki_auth_id);
+          nukiStatus = 'revoked';
+        } catch (err) {
+          // Keep the real status so cron cleanup retries; never claim "revoked" when it isn't (SEC-09).
+          await repo.appendAudit({
+            timestamp: new Date().toISOString(),
+            actor_id: admin.resident_id,
+            action: 'NUKI_REVOKE_FAILED',
+            booking_id: bookingId,
+            status: 'error',
+            details: String(err),
+          });
+        }
+      }
+      const updated = await repo.updateBooking(bookingId, {
+        status: 'rejected',
+        nuki_status: nukiStatus,
+        admin_notes: adminNotes,
+      });
+      await repo.appendAudit({
+        timestamp: new Date().toISOString(),
+        actor_id: admin.resident_id,
+        action: 'BOOKING_REJECTED',
+        booking_id: bookingId,
+        status: 'ok',
+        details: adminNotes || 'Rejected by committee',
+      });
+      await syncApartmentStats();
+      return {
+        decision: 'reject' as const,
+        updated,
+        owner,
+        settings,
+        collisionNotifyCallbacks: [] as Array<() => Promise<void>>,
+      };
+    }
+
+    // Approve -> re-check overlap against confirmed bookings, then provision Nuki key
+    const clash = findOverlappingBooking(booking, allBookings, settings, ['confirmed']);
+    if (clash) {
+      throw new Error(
+        `Cannot approve: overlaps confirmed booking ${clash.booking_id} (${clash.date} ${clash.start_time}-${clash.end_time})`
+      );
+    }
+    let patch: Partial<Booking> = { status: 'confirmed', admin_notes: adminNotes };
+    if (settings.nuki_mode !== 'disabled') {
+      const window = computeNukiAccessWindow(booking.start_iso, booking.end_iso, settings);
       try {
-        await getNukiClient().revokeAccess(booking.nuki_auth_id);
-        nukiStatus = 'revoked';
+        const res = await getNukiClient().provisionAccess({
+          mode: settings.nuki_mode,
+          apartment: booking.apartment,
+          residentName: booking.resident_name,
+          residentEmail: owner?.email ?? '',
+          date: booking.date,
+          startTime: booking.start_time,
+          allowedFromIso: window.allowedFromIso,
+          allowedUntilIso: window.allowedUntilIso,
+        });
+        patch = {
+          ...patch,
+          nuki_auth_id: res.authId,
+          nuki_auth_type: res.authType,
+          nuki_access_code: res.accessCode,
+          nuki_status: res.status,
+        };
       } catch (err) {
-        // Keep the real status so cron cleanup retries; never claim "revoked" when it isn't (SEC-09).
+        patch = { ...patch, nuki_status: 'failed' };
         await repo.appendAudit({
           timestamp: new Date().toISOString(),
           actor_id: admin.resident_id,
-          action: 'NUKI_REVOKE_FAILED',
+          action: 'NUKI_PROVISION_FAILED',
           booking_id: bookingId,
           status: 'error',
           details: String(err),
         });
       }
     }
-    const updated = await repo.updateBooking(bookingId, {
-      status: 'rejected',
-      nuki_status: nukiStatus,
-      admin_notes: adminNotes,
-    });
-    await repo.appendAudit({
-      timestamp: new Date().toISOString(),
-      actor_id: admin.resident_id,
-      action: 'BOOKING_REJECTED',
-      booking_id: bookingId,
-      status: 'ok',
-      details: adminNotes || 'Rejected by committee',
-    });
-    await syncApartmentStats();
-    if (owner) {
-      await sendBookingCancelledNotification(owner, updated, settings, adminNotes || 'Request declined');
-    }
-    return updated;
-  }
 
-  // Approve -> re-check overlap against confirmed bookings, then provision Nuki key
-  const allBookings = await repo.listBookings({ fresh: true });
-  const clash = findOverlappingBooking(booking, allBookings, settings, ['confirmed']);
-  if (clash) {
-    throw new Error(
-      `Cannot approve: overlaps confirmed booking ${clash.booking_id} (${clash.date} ${clash.start_time}-${clash.end_time})`
-    );
-  }
-  let patch: Partial<Booking> = { status: 'confirmed', admin_notes: adminNotes };
-  if (settings.nuki_mode !== 'disabled') {
-    const window = computeNukiAccessWindow(booking.start_iso, booking.end_iso, settings);
+    const updated = await repo.updateBooking(bookingId, patch);
+    let collisionNotifyCallbacks: Array<() => Promise<void>> = [];
     try {
-      const res = await getNukiClient().provisionAccess({
-        mode: settings.nuki_mode,
-        apartment: booking.apartment,
-        residentName: booking.resident_name,
-        residentEmail: owner?.email ?? '',
-        date: booking.date,
-        startTime: booking.start_time,
-        allowedFromIso: window.allowedFromIso,
-        allowedUntilIso: window.allowedUntilIso,
-      });
-      patch = {
-        ...patch,
-        nuki_auth_id: res.authId,
-        nuki_auth_type: res.authType,
-        nuki_access_code: res.accessCode,
-        nuki_status: res.status,
-      };
+      const collision = await revokeCollidingResourcePinsForBooking(
+        updated,
+        settings,
+        admin.resident_id
+      );
+      collisionNotifyCallbacks = collision.notifyCallbacks;
     } catch (err) {
-      patch = { ...patch, nuki_status: 'failed' };
       await repo.appendAudit({
         timestamp: new Date().toISOString(),
         actor_id: admin.resident_id,
-        action: 'NUKI_PROVISION_FAILED',
+        action: 'RESOURCE_COLLISION_CHECK_FAILED',
         booking_id: bookingId,
         status: 'error',
         details: String(err),
       });
     }
-  }
-
-  const updated = await repo.updateBooking(bookingId, patch);
-  await repo.appendAudit({
-    timestamp: new Date().toISOString(),
-    actor_id: admin.resident_id,
-    action: 'BOOKING_APPROVED',
-    booking_id: bookingId,
-    status: 'ok',
-    details: `Approved (nuki=${updated.nuki_status})`,
+    await repo.appendAudit({
+      timestamp: new Date().toISOString(),
+      actor_id: admin.resident_id,
+      action: 'BOOKING_APPROVED',
+      booking_id: bookingId,
+      status: 'ok',
+      details: `Approved (nuki=${updated.nuki_status})`,
+    });
+    await syncApartmentStats();
+    return {
+      decision: 'approve' as const,
+      updated,
+      owner,
+      settings,
+      collisionNotifyCallbacks,
+    };
   });
-  await syncApartmentStats();
 
-  if (owner) {
-    await sendBookingConfirmedNotification(owner, updated, settings);
+  // Fire outbound notifications strictly AFTER releasing `'booking'` lock
+  for (const cb of locked.collisionNotifyCallbacks) {
+    try {
+      await cb();
+    } catch {
+      // non-fatal
+    }
   }
-  return updated;
+  if (locked.owner) {
+    if (locked.decision === 'reject') {
+      await sendBookingCancelledNotification(
+        locked.owner,
+        locked.updated,
+        locked.settings,
+        adminNotes || 'Request declined'
+      );
+    } else {
+      await sendBookingConfirmedNotification(locked.owner, locked.updated, locked.settings);
+    }
+  }
+  return locked.updated;
 }
 
 export async function cancelBooking(
@@ -543,13 +616,33 @@ export async function suspendResidentAccess(
       });
     }
   }
+  let cancelledFutureLoans = 0;
+  let unreturnedHoldLoans = 0;
+  try {
+    const resCascade = await handleResidentSuspendedResources(
+      admin,
+      residentId,
+      options?.reason || 'השעיית / ניתוק דייר'
+    );
+    cancelledFutureLoans = resCascade.cancelledFutureLoans;
+    unreturnedHoldLoans = resCascade.unreturnedHoldLoans;
+  } catch (err) {
+    await repo.appendAudit({
+      timestamp: new Date().toISOString(),
+      actor_id: admin.resident_id,
+      action: 'SUSPEND_RESOURCE_REVOKE_FAILED',
+      booking_id: residentId,
+      status: 'error',
+      details: String(err),
+    });
+  }
   await repo.appendAudit({
     timestamp: new Date().toISOString(),
     actor_id: admin.resident_id,
     action: 'RESIDENT_ACCESS_SUSPENDED',
     booking_id: '',
-    status: 'ok',
-    details: `${residentId}: cancelled ${cancelled} upcoming booking(s), queued ${revokedCreds} PalGate/intercom credential(s) for revocation`,
+    status: unreturnedHoldLoans > 0 ? 'warn' : 'ok',
+    details: `${residentId}: cancelled ${cancelled} upcoming booking(s), queued ${revokedCreds} PalGate/intercom credential(s) for revocation, cancelled ${cancelledFutureLoans} future resource loan(s), flagged ${unreturnedHoldLoans} unreturned resource loan(s)`,
   });
   return cancelled;
 }

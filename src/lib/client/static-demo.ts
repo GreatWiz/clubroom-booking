@@ -6,16 +6,26 @@ import type {
   AuditLogEntry,
   Booking,
   BuildingSettings,
+  FridgeKosherTag,
   InspectionPhoto,
   PhotoCheckpoint,
   PhotoStage,
   PublicCalendarEvent,
+  PublicResourceLoanEvent,
   RegistrationRequest,
   Resident,
+  ResourceLoan,
+  ResourceType,
 } from '@/lib/types';
 import { DEFAULT_CHECKPOINTS, DEFAULT_SETTINGS, parseAccessGates } from '@/lib/types';
 import { DEFAULT_TEXTS, mergeTexts } from '@/lib/i18n/texts';
 import { getBookingEndDate, validateBookingCandidate } from '@/lib/bookings/rules';
+import {
+  computePeakResourceUsage,
+  isLoanActive,
+  isLoanOverdue,
+  validateResourceLoanCandidate,
+} from '@/lib/resources/rules';
 import { computeUsageStatsBundle } from '@/lib/stats/usage-stats';
 import { getVisiblePortalModules } from '@/lib/portal/modules';
 import {
@@ -34,6 +44,7 @@ interface StaticDemoDb {
   settings: BuildingSettings;
   residents: Resident[];
   bookings: Booking[];
+  resourceLoans?: ResourceLoan[];
   checkpoints: PhotoCheckpoint[];
   photos: InspectionPhoto[];
   photoDataUrls: Record<string, string>; // photo_id -> data:image/jpeg;base64,...
@@ -47,7 +58,7 @@ interface StaticDemoDb {
   registrationRequests?: RegistrationRequest[];
 }
 
-const STORAGE_KEY = 'clubroom_static_demo_he_v7';
+const STORAGE_KEY = 'clubroom_static_demo_he_v8';
 
 function buildSeedDb(): StaticDemoDb {
   const today = new Date();
@@ -445,6 +456,66 @@ function buildSeedDb(): StaticDemoDb {
         updated_at: nowIso,
       },
     ],
+    resourceLoans: [
+      {
+        loan_id: 'LN-DEMO-CHAIRS-1',
+        resource_type: 'chairs',
+        resident_id: 'RES-003',
+        apartment: '9ד',
+        resident_name: 'נועה ברק',
+        quantity: 10,
+        kosher_tag: '',
+        pickup_date: tomorrow,
+        pickup_time: '12:00',
+        return_date: fmt(new Date(today.getTime() + 2 * 24 * 60 * 60 * 1000)),
+        return_time: '18:00',
+        start_iso: `${tomorrow}T10:00:00.000Z`,
+        end_iso: `${fmt(new Date(today.getTime() + 2 * 24 * 60 * 60 * 1000))}T16:00:00.000Z`,
+        status: 'confirmed',
+        notes: 'ארוחת שישי משפחתית בדירה',
+        nuki_pickup_auth_id: '',
+        nuki_pickup_code: '',
+        nuki_pickup_status: 'not_required',
+        nuki_return_auth_id: '',
+        nuki_return_code: '',
+        nuki_return_status: 'not_required',
+        returned_at: '',
+        returned_by: '',
+        overdue_alert_sent: false,
+        created_at: nowIso,
+        updated_at: nowIso,
+        admin_notes: '',
+      },
+      {
+        loan_id: 'LN-DEMO-FRIDGE-1',
+        resource_type: 'fridge',
+        resident_id: 'RES-002',
+        apartment: '7ג',
+        resident_name: 'עומר שפירא',
+        quantity: 1,
+        kosher_tag: 'dairy',
+        pickup_date: tomorrow,
+        pickup_time: '10:00',
+        return_date: fmt(new Date(today.getTime() + 2 * 24 * 60 * 60 * 1000)),
+        return_time: '12:00',
+        start_iso: `${tomorrow}T08:00:00.000Z`,
+        end_iso: `${fmt(new Date(today.getTime() + 2 * 24 * 60 * 60 * 1000))}T10:00:00.000Z`,
+        status: 'confirmed',
+        notes: 'עוגת גבינה ושתייה קלה לאירוח',
+        nuki_pickup_auth_id: '',
+        nuki_pickup_code: '',
+        nuki_pickup_status: 'not_required',
+        nuki_return_auth_id: '',
+        nuki_return_code: '',
+        nuki_return_status: 'not_required',
+        returned_at: '',
+        returned_by: '',
+        overdue_alert_sent: false,
+        created_at: nowIso,
+        updated_at: nowIso,
+        admin_notes: '',
+      },
+    ],
     sessionResidentId: 'RES-001',
   };
 }
@@ -458,7 +529,12 @@ function loadDb(): StaticDemoDb {
       saveDb(seed);
       return seed;
     }
-    return JSON.parse(raw) as StaticDemoDb;
+    const parsed = JSON.parse(raw) as StaticDemoDb;
+    parsed.settings = { ...DEFAULT_SETTINGS, ...(parsed.settings ?? {}) };
+    if (!Array.isArray(parsed.resourceLoans)) {
+      parsed.resourceLoans = [];
+    }
+    return parsed;
   } catch {
     const seed = buildSeedDb();
     saveDb(seed);
@@ -650,10 +726,54 @@ export async function handleStaticDemoApi(path: string, init?: RequestInit): Pro
           .sort((a, b) => b.start_iso.localeCompare(a.start_iso))
       : [];
 
+    const allLoans = db.resourceLoans ?? [];
+    const now = new Date();
+    const activeResources: PublicResourceLoanEvent[] = allLoans
+      .filter((l) => isLoanActive(l))
+      .map((l) => {
+        const isMine = Boolean(
+          current &&
+            (l.resident_id === current.resident_id || l.apartment === current.apartment)
+        );
+        const showApt = isMine || current?.role === 'admin' || db.settings.show_apartment_on_calendar;
+        return {
+          loan_id: l.loan_id,
+          resource_type: l.resource_type,
+          quantity: l.quantity,
+          kosher_tag: l.kosher_tag,
+          pickup_date: l.pickup_date,
+          pickup_time: l.pickup_time,
+          return_date: l.return_date,
+          return_time: l.return_time,
+          start_iso: l.start_iso,
+          end_iso: l.end_iso,
+          status: l.status,
+          overdue: isLoanOverdue(l, now),
+          apartment: showApt ? l.apartment : undefined,
+          is_mine: isMine,
+        };
+      });
+
+    const myResourceLoans = current
+      ? allLoans
+          .filter(
+            (l) => l.resident_id === current.resident_id || l.apartment === current.apartment
+          )
+          .sort((a, b) => b.start_iso.localeCompare(a.start_iso))
+          .map((l) => ({
+            ...l,
+            nuki_pickup_code: isLoanActive(l) ? l.nuki_pickup_code : '',
+            nuki_return_code: isLoanActive(l) ? l.nuki_return_code : '',
+            admin_notes: current.role === 'admin' ? l.admin_notes : '',
+          }))
+      : [];
+
     return jsonResponse({
       settings: db.settings,
       calendar,
       myBookings,
+      activeResources,
+      myResourceLoans,
       checkpoints: db.checkpoints.filter((c) => c.active),
     });
   }
@@ -892,12 +1012,21 @@ export async function handleStaticDemoApi(path: string, init?: RequestInit): Pro
       const pendingAccessQueue = (db.accessCredentials || []).filter(
         (c) => c.status === 'approved_to_provision' || c.status === 'pending_revocation'
       ).length;
+      const now = new Date();
+      const allLoans = db.resourceLoans ?? [];
+      const activeLoansCount = allLoans.filter((l) => isLoanActive(l)).length;
+      const overdueLoansCount = allLoans.filter((l) => isLoanOverdue(l, now)).length;
       return jsonResponse({
         demoMode: true,
         spreadsheetUrl: null,
         settings: db.settings,
         residents: db.residents,
         bookings: [...db.bookings].sort((a, b) => b.start_iso.localeCompare(a.start_iso)),
+        resourceLoans: [...allLoans].sort((a, b) => b.start_iso.localeCompare(a.start_iso)),
+        resourceCounts: {
+          active: activeLoansCount,
+          overdue: overdueLoansCount,
+        },
         checkpoints: db.checkpoints,
         photos: db.photos,
         auditLogs: [...db.auditLogs].reverse(),
@@ -916,6 +1045,7 @@ export async function handleStaticDemoApi(path: string, init?: RequestInit): Pro
         stats,
         registryCounts: {
           pendingRequests,
+          pendingProvisioning: pendingAccessQueue,
           pendingAccessQueue,
         },
       });
@@ -1012,11 +1142,39 @@ export async function handleStaticDemoApi(path: string, init?: RequestInit): Pro
   }
 
   if (pathname === '/api/portal/summary' && method === 'GET') {
-    const todayStr = new Date().toISOString().slice(0, 10);
-    const nowIso = new Date().toISOString();
+    const now = new Date();
+    const nowMs = now.getTime();
+    const next24hMs = nowMs + 24 * 60 * 60 * 1000;
+    const todayStr = now.toISOString().slice(0, 10);
+    const nowIso = now.toISOString();
     const todayCount = db.bookings.filter(
       (b) => (b.status === 'confirmed' || b.status === 'pending') && b.date === todayStr
     ).length;
+    const allLoans = db.resourceLoans ?? [];
+    const chairsUsedNow = computePeakResourceUsage({
+      resourceType: 'chairs',
+      windowStartMs: nowMs,
+      windowEndMs: next24hMs,
+      loans: allLoans,
+      bookings: db.bookings,
+      settings: db.settings,
+      now,
+    });
+    const fridgeUsedNow = computePeakResourceUsage({
+      resourceType: 'fridge',
+      windowStartMs: nowMs,
+      windowEndMs: next24hMs,
+      loans: allLoans,
+      bookings: db.bookings,
+      settings: db.settings,
+      now,
+    });
+    const baseResources = {
+      availableChairs: Math.max(0, db.settings.chairs_total_inventory - chairsUsedNow),
+      totalChairs: db.settings.chairs_total_inventory,
+      availableFridgeSlots: Math.max(0, db.settings.fridge_max_concurrent_slots - fridgeUsedNow),
+      totalFridgeSlots: db.settings.fridge_max_concurrent_slots,
+    };
     const mods = getVisiblePortalModules(db.settings, {
       authenticated: Boolean(current),
       isAdmin: current?.role === 'admin',
@@ -1031,6 +1189,7 @@ export async function handleStaticDemoApi(path: string, init?: RequestInit): Pro
         },
         modules: mods,
         clubroom: { freeToday: todayCount === 0, todayBookingsCount: todayCount },
+        resources: baseResources,
       });
     }
     const creds = db.accessCredentials ?? [];
@@ -1043,6 +1202,12 @@ export async function handleStaticDemoApi(path: string, init?: RequestInit): Pro
         (b.status === 'confirmed' || b.status === 'pending') &&
         b.end_iso > nowIso
     );
+    const myActiveLoansCount = allLoans.filter(
+      (l) =>
+        isLoanActive(l) &&
+        (l.resident_id === current.resident_id || l.apartment === current.apartment)
+    ).length;
+    const overdueResources = allLoans.filter((l) => isLoanOverdue(l, now)).length;
     return jsonResponse({
       authenticated: true,
       buildingName: db.settings.building_name,
@@ -1064,6 +1229,10 @@ export async function handleStaticDemoApi(path: string, init?: RequestInit): Pro
         todayBookingsCount: todayCount,
         myActiveBookingsCount: myActive.length,
         nextBookingDate: myActive[0]?.date ?? null,
+      },
+      resources: {
+        ...baseResources,
+        myActiveLoansCount,
       },
       apartment: {
         activeParkingPhones: countUniqueQuotaUsage({
@@ -1093,6 +1262,7 @@ export async function handleStaticDemoApi(path: string, init?: RequestInit): Pro
               pendingProvisioning: creds.filter(
                 (c) => c.status === 'approved_to_provision' || c.status === 'pending_revocation'
               ).length,
+              overdueResources,
             }
           : undefined,
     });
@@ -1668,6 +1838,284 @@ export async function handleStaticDemoApi(path: string, init?: RequestInit): Pro
     return jsonResponse({ ok: true, added, updated: 0, total: db.apartments.length });
   }
 
+  // --- RESOURCES (CHAIRS & FRIDGE) ---
+  if (pathname === '/api/resources' && method === 'GET') {
+    const now = new Date();
+    const nowMs = now.getTime();
+    const next24hMs = nowMs + 24 * 60 * 60 * 1000;
+    const allLoans = db.resourceLoans ?? [];
+    const activeLoans: PublicResourceLoanEvent[] = allLoans
+      .filter((l) => isLoanActive(l))
+      .map((l) => {
+        const isMine = Boolean(
+          current &&
+            (l.resident_id === current.resident_id || l.apartment === current.apartment)
+        );
+        const showApt = isMine || current?.role === 'admin' || db.settings.show_apartment_on_calendar;
+        return {
+          loan_id: l.loan_id,
+          resource_type: l.resource_type,
+          quantity: l.quantity,
+          kosher_tag: l.kosher_tag,
+          pickup_date: l.pickup_date,
+          pickup_time: l.pickup_time,
+          return_date: l.return_date,
+          return_time: l.return_time,
+          start_iso: l.start_iso,
+          end_iso: l.end_iso,
+          status: l.status,
+          overdue: isLoanOverdue(l, now),
+          apartment: showApt ? l.apartment : undefined,
+          is_mine: isMine,
+        };
+      });
+
+    const clubroomBusy: PublicCalendarEvent[] = db.bookings
+      .filter((b) => (b.status === 'confirmed' || b.status === 'pending') && Date.parse(b.end_iso) > nowMs)
+      .map((b) => {
+        const isMine = Boolean(current && b.resident_id === current.resident_id);
+        const showApt = isMine || current?.role === 'admin' || db.settings.show_apartment_on_calendar;
+        return {
+          booking_id: b.booking_id,
+          date: b.date,
+          end_date: getBookingEndDate(b),
+          start_time: b.start_time,
+          end_time: b.end_time,
+          start_iso: b.start_iso,
+          end_iso: b.end_iso,
+          status: b.status,
+          label: isMine
+            ? `ההזמנה שלך (דירה ${b.apartment})`
+            : showApt
+              ? `שמור · דירה ${b.apartment}`
+              : 'אירוע במועדון',
+          is_mine: isMine,
+          apartment: showApt ? b.apartment : undefined,
+        };
+      });
+
+    const myLoans = current
+      ? allLoans
+          .filter(
+            (l) => l.resident_id === current.resident_id || l.apartment === current.apartment
+          )
+          .sort((a, b) => b.start_iso.localeCompare(a.start_iso))
+          .map((l) => ({
+            ...l,
+            nuki_pickup_code: isLoanActive(l) ? l.nuki_pickup_code : '',
+            nuki_return_code: isLoanActive(l) ? l.nuki_return_code : '',
+          }))
+      : [];
+
+    const chairsUsedNow = computePeakResourceUsage({
+      resourceType: 'chairs',
+      windowStartMs: nowMs,
+      windowEndMs: next24hMs,
+      loans: allLoans,
+      bookings: db.bookings,
+      settings: db.settings,
+      now,
+    });
+    const fridgeUsedNow = computePeakResourceUsage({
+      resourceType: 'fridge',
+      windowStartMs: nowMs,
+      windowEndMs: next24hMs,
+      loans: allLoans,
+      bookings: db.bookings,
+      settings: db.settings,
+      now,
+    });
+
+    return jsonResponse({
+      settings: {
+        module_resources_enabled: db.settings.module_resources_enabled,
+        chairs_total_inventory: db.settings.chairs_total_inventory,
+        chairs_reserved_for_clubroom: db.settings.chairs_reserved_for_clubroom,
+        chairs_max_per_apartment: db.settings.chairs_max_per_apartment,
+        chairs_max_loan_hours: db.settings.chairs_max_loan_hours,
+        fridge_max_concurrent_slots: db.settings.fridge_max_concurrent_slots,
+        fridge_max_loan_hours: db.settings.fridge_max_loan_hours,
+        resource_nuki_access_enabled:
+          db.settings.resource_nuki_access_enabled && db.settings.nuki_mode === 'keypad_pin',
+        resource_nuki_window_minutes: db.settings.resource_nuki_window_minutes,
+        resource_handover_instructions: db.settings.resource_handover_instructions,
+        buffer_before_minutes: db.settings.buffer_before_minutes,
+        buffer_after_minutes: db.settings.buffer_after_minutes,
+        max_advance_days: db.settings.max_advance_days,
+        timezone: db.settings.timezone,
+      },
+      availability: {
+        chairsAvailableNow: Math.max(0, db.settings.chairs_total_inventory - chairsUsedNow),
+        chairsTotal: db.settings.chairs_total_inventory,
+        fridgeAvailableNow: Math.max(0, db.settings.fridge_max_concurrent_slots - fridgeUsedNow),
+        fridgeTotal: db.settings.fridge_max_concurrent_slots,
+      },
+      activeLoans,
+      clubroomBusy,
+      myLoans,
+    });
+  }
+
+  if (pathname === '/api/resources' && method === 'POST') {
+    if (!current) {
+      return jsonResponse({ error: 'יש להתחבר כדי לשאול כיסאות או לשריין שימוש במקרר.' }, 401);
+    }
+    const eligible =
+      current.role === 'admin' ||
+      current.clubroom_enabled !== false ||
+      (current.occupancy_role === 'non_resident_owner' &&
+        db.settings.allow_non_resident_owner_clubroom);
+    if (!eligible) {
+      return jsonResponse({ error: 'גישת מועדון הדיירים אינה פעילה עבור חשבון זה.' }, 403);
+    }
+    const body = JSON.parse(String(init?.body || '{}')) as {
+      resource_type: ResourceType;
+      quantity?: number;
+      kosher_tag?: FridgeKosherTag;
+      pickup_date: string;
+      pickup_time: string;
+      return_date: string;
+      return_time: string;
+      notes?: string;
+      accepted_fridge_rules?: boolean;
+    };
+    const allLoans = db.resourceLoans ?? [];
+    const validation = validateResourceLoanCandidate(
+      {
+        resource_type: body.resource_type,
+        quantity: body.resource_type === 'fridge' ? 1 : Number(body.quantity || 1),
+        kosher_tag: body.resource_type === 'fridge' ? body.kosher_tag || '' : '',
+        pickup_date: body.pickup_date,
+        pickup_time: body.pickup_time,
+        return_date: body.return_date,
+        return_time: body.return_time,
+        notes: body.notes || '',
+        accepted_fridge_rules: body.accepted_fridge_rules,
+        apartment: current.apartment,
+        isAdmin: current.role === 'admin',
+        clubroomEnabled: eligible,
+      },
+      allLoans,
+      db.bookings,
+      db.settings,
+      new Date()
+    );
+    if (!validation.valid || !validation.start_iso || !validation.end_iso) {
+      return jsonResponse(
+        {
+          error: validation.error || 'לא ניתן להשלים את הבקשה.',
+          clubroomOverlaps: validation.clubroomOverlaps,
+        },
+        409
+      );
+    }
+
+    const nowIso = new Date().toISOString();
+    const nukiOn =
+      db.settings.resource_nuki_access_enabled && db.settings.nuki_mode === 'keypad_pin';
+    const loan: ResourceLoan = {
+      loan_id: `LN-${body.pickup_date.replace(/-/g, '')}-${Math.random().toString(16).slice(2, 6).toUpperCase()}`,
+      resource_type: body.resource_type,
+      resident_id: current.resident_id,
+      apartment: current.apartment,
+      resident_name: current.full_name,
+      quantity: body.resource_type === 'fridge' ? 1 : Number(body.quantity || 1),
+      kosher_tag: body.resource_type === 'fridge' ? body.kosher_tag || '' : '',
+      pickup_date: body.pickup_date,
+      pickup_time: body.pickup_time,
+      return_date: body.return_date,
+      return_time: body.return_time,
+      start_iso: validation.start_iso,
+      end_iso: validation.end_iso,
+      status: 'confirmed',
+      notes: (body.notes || '').trim().slice(0, 250),
+      nuki_pickup_auth_id: nukiOn ? `demo-res-p-${Date.now()}` : '',
+      nuki_pickup_code: nukiOn ? generateDemoNukiPin() : '',
+      nuki_pickup_status: nukiOn ? 'issued' : 'not_required',
+      nuki_return_auth_id: nukiOn ? `demo-res-r-${Date.now()}` : '',
+      nuki_return_code: nukiOn ? generateDemoNukiPin() : '',
+      nuki_return_status: nukiOn ? 'issued' : 'not_required',
+      returned_at: '',
+      returned_by: '',
+      overdue_alert_sent: false,
+      created_at: nowIso,
+      updated_at: nowIso,
+      admin_notes: '',
+    };
+    db.resourceLoans = [loan, ...allLoans];
+    saveDb(db);
+    return jsonResponse(
+      {
+        ok: true,
+        loan,
+        warnings: validation.warnings ?? [],
+        clubroomOverlaps: validation.clubroomOverlaps ?? [],
+      },
+      201
+    );
+  }
+
+  const singleResourceMatch = /^\/api\/resources\/([^/]+)$/.exec(pathname);
+  if (singleResourceMatch && method === 'PATCH') {
+    if (!current) return jsonResponse({ error: 'יש להתחבר תחילה.' }, 401);
+    const loanId = decodeURIComponent(singleResourceMatch[1]);
+    const loan = (db.resourceLoans ?? []).find((l) => l.loan_id === loanId);
+    if (!loan) return jsonResponse({ error: 'הבקשה לא נמצאה.' }, 404);
+    const ownsLoan =
+      current.role === 'admin' ||
+      loan.resident_id === current.resident_id ||
+      loan.apartment === current.apartment;
+    if (!ownsLoan) return jsonResponse({ error: 'אין הרשאה לעדכן בקשה זו.' }, 403);
+    if (!isLoanActive(loan)) {
+      return jsonResponse({ error: 'הבקשה כבר הוחזרה או בוטלה.' }, 409);
+    }
+
+    const body = JSON.parse(String(init?.body || '{}')) as {
+      action?: 'cancel' | 'mark_returned';
+      return_note?: string;
+    };
+    const nowIso = new Date().toISOString();
+    if (body.action === 'cancel') {
+      loan.status = 'cancelled';
+      if (loan.nuki_pickup_status === 'issued' || loan.nuki_pickup_status === 'scheduled') {
+        loan.nuki_pickup_status = 'revoked';
+      }
+      if (loan.nuki_return_status === 'issued' || loan.nuki_return_status === 'scheduled') {
+        loan.nuki_return_status = 'revoked';
+      }
+      loan.nuki_pickup_code = '';
+      loan.nuki_return_code = '';
+      loan.updated_at = nowIso;
+    } else if (body.action === 'mark_returned') {
+      loan.status = 'returned';
+      loan.returned_at = nowIso;
+      loan.returned_by = current.resident_id;
+      const note = (body.return_note || '').trim().slice(0, 250);
+      if (note) {
+        loan.admin_notes = [loan.admin_notes, note].filter(Boolean).join(' | ');
+      }
+      if (loan.nuki_pickup_status === 'issued' || loan.nuki_pickup_status === 'scheduled') {
+        loan.nuki_pickup_status = 'revoked';
+      }
+      if (loan.nuki_return_status === 'issued' || loan.nuki_return_status === 'scheduled') {
+        loan.nuki_return_status = 'revoked';
+      }
+      loan.nuki_pickup_code = '';
+      loan.nuki_return_code = '';
+      loan.updated_at = nowIso;
+    } else {
+      return jsonResponse({ error: 'פעולה לא חוקית.' }, 400);
+    }
+    saveDb(db);
+    return jsonResponse({
+      ok: true,
+      loan: {
+        ...loan,
+        admin_notes: current.role === 'admin' ? loan.admin_notes : '',
+      },
+    });
+  }
+
   if (pathname === '/api/cron/sync') {
     return jsonResponse({
       ok: true,
@@ -1679,6 +2127,9 @@ export async function handleStaticDemoApi(path: string, init?: RequestInit): Pro
         bookingsCompleted: 0,
         leaseWarningsSent: 0,
         proofsPurged: 0,
+        resourceNukiIssued: 0,
+        resourceNukiCleanedUp: 0,
+        resourceOverdueAlertsSent: 0,
       },
     });
   }

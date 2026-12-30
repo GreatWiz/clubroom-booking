@@ -4,6 +4,7 @@ import { getRepository } from '@/lib/sheets/repository';
 import { SHEET_TABS } from '@/lib/sheets/schema';
 import { getVisiblePortalModules } from '@/lib/portal/modules';
 import { countUniqueQuotaUsage, getApartmentQuotaLimit } from '@/lib/access/quotas';
+import { computePeakResourceUsage, isLoanActive, isLoanOverdue } from '@/lib/resources/rules';
 import { parseAccessGates } from '@/lib/types';
 
 function localYmd(now: Date, timeZone: string): string {
@@ -30,18 +31,51 @@ export async function GET() {
           SHEET_TABS.ACCESS_CREDENTIALS,
           SHEET_TABS.REGISTRATION_REQUESTS,
           SHEET_TABS.APARTMENTS,
+          SHEET_TABS.RESOURCE_LOANS,
         ]
-      : [SHEET_TABS.SETTINGS, SHEET_TABS.BOOKINGS]
+      : [SHEET_TABS.SETTINGS, SHEET_TABS.BOOKINGS, SHEET_TABS.RESOURCE_LOANS]
   );
-  const [settings, bookings] = await Promise.all([repo.getSettings(), repo.listBookings()]);
+  const [settings, bookings, resourceLoans] = await Promise.all([
+    repo.getSettings(),
+    repo.listBookings(),
+    repo.listResourceLoans(),
+  ]);
 
   const now = new Date();
+  const nowMs = now.getTime();
+  const next24hMs = nowMs + 24 * 60 * 60 * 1000;
   const todayStr = localYmd(now, settings.timezone || 'Asia/Jerusalem');
   const nowIso = now.toISOString();
 
   const todayBookingsCount = bookings.filter(
     (b) => (b.status === 'confirmed' || b.status === 'pending') && b.date === todayStr
   ).length;
+
+  const chairsUsedNow = computePeakResourceUsage({
+    resourceType: 'chairs',
+    windowStartMs: nowMs,
+    windowEndMs: next24hMs,
+    loans: resourceLoans,
+    bookings,
+    settings,
+    now,
+  });
+  const fridgeUsedNow = computePeakResourceUsage({
+    resourceType: 'fridge',
+    windowStartMs: nowMs,
+    windowEndMs: next24hMs,
+    loans: resourceLoans,
+    bookings,
+    settings,
+    now,
+  });
+  const publicResourcesSummary = {
+    availableChairs: Math.max(0, settings.chairs_total_inventory - chairsUsedNow),
+    totalChairs: settings.chairs_total_inventory,
+    availableFridgeSlots: Math.max(0, settings.fridge_max_concurrent_slots - fridgeUsedNow),
+    totalFridgeSlots: settings.fridge_max_concurrent_slots,
+    myActiveLoansCount: 0,
+  };
 
   const visibleModules = getVisiblePortalModules(settings, {
     authenticated: Boolean(auth),
@@ -68,6 +102,7 @@ export async function GET() {
         freeToday: todayBookingsCount === 0,
         todayBookingsCount,
       },
+      resources: publicResourcesSummary,
     });
   }
 
@@ -84,6 +119,16 @@ export async function GET() {
       (b.status === 'confirmed' || b.status === 'pending') &&
       b.end_iso > nowIso
   );
+
+  const aptNorm = resident.apartment.trim().toLowerCase();
+  const myActiveLoansCount = resourceLoans.filter(
+    (l) =>
+      isLoanActive(l) &&
+      (l.resident_id === resident.resident_id || l.apartment.trim().toLowerCase() === aptNorm)
+  ).length;
+  const overdueResourceLoans = auth.isAdmin
+    ? resourceLoans.filter((l) => isLoanOverdue(l, now)).length
+    : 0;
 
   const activeParkingPhones = countUniqueQuotaUsage({
     credentials,
@@ -161,6 +206,10 @@ export async function GET() {
       myActiveBookingsCount: myActiveBookings.length,
       nextBookingDate: myActiveBookings[0]?.date ?? null,
     },
+    resources: {
+      ...publicResourcesSummary,
+      myActiveLoansCount,
+    },
     apartment: {
       activeParkingPhones,
       maxParkingPhones,
@@ -172,6 +221,7 @@ export async function GET() {
       ? {
           pendingRequests: adminPendingRequests,
           pendingProvisioning: adminPendingProvisioning,
+          overdueResources: overdueResourceLoans,
         }
       : undefined,
   });

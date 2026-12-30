@@ -38,6 +38,7 @@ export interface ProvisionKeyInput {
   startTime: string;
   allowedFromIso: string;
   allowedUntilIso: string;
+  purpose?: import('@/lib/nuki/pin').NukiAuthPurpose;
 }
 
 export interface ProvisionKeyResult {
@@ -97,7 +98,7 @@ class MockNukiClient implements NukiClientInterface {
       };
     }
 
-    const name = formatNukiAuthName(input.apartment, input.date, input.startTime);
+    const name = formatNukiAuthName(input.apartment, input.date, input.startTime, input.purpose);
     const id = `mock-auth-${Date.now()}-${Math.floor(Math.random() * 1000)}`;
 
     if (input.mode === 'keypad_pin') {
@@ -257,7 +258,7 @@ class LiveNukiWebApiClient implements NukiClientInterface {
       };
     }
 
-    const name = formatNukiAuthName(input.apartment, input.date, input.startTime);
+    const name = formatNukiAuthName(input.apartment, input.date, input.startTime, input.purpose);
 
     if (input.mode === 'keypad_pin') {
       const existing = await this.listAuthorizations();
@@ -320,13 +321,25 @@ class LiveNukiWebApiClient implements NukiClientInterface {
 
   async revokeAccess(authId: string): Promise<void> {
     if (!authId) return;
-    await this.request<void>(`/smartlock/${this.smartlockId}/auth/${authId}`, {
-      method: 'DELETE',
-    });
+    try {
+      await this.request<void>(`/smartlock/${this.smartlockId}/auth/${authId}`, {
+        method: 'DELETE',
+      });
+    } catch (err) {
+      // HTTP 404 means the authorization was already expired/removed in Nuki Web (idempotent success)
+      if (err instanceof Error && err.message.includes('(404)')) {
+        return;
+      }
+      throw err;
+    }
   }
 }
 
 let singletonClient: NukiClientInterface | null = null;
+
+export function setNukiClientForTests(client: NukiClientInterface | null): void {
+  singletonClient = client;
+}
 
 export function getNukiClient(): NukiClientInterface {
   if (singletonClient) return singletonClient;

@@ -4,6 +4,7 @@ import { getConfig } from '@/lib/config';
 import { getAuthContext } from '@/lib/auth/guards';
 import { runScheduledSync } from '@/lib/bookings/service';
 import { runRegistryLifecycleSync } from '@/lib/registry/service';
+import { runResourceLoansSync } from '@/lib/resources/service';
 import { withDistributedLock } from '@/lib/security/rate-limit';
 
 function hasValidCronSecret(req: NextRequest): boolean {
@@ -45,6 +46,11 @@ async function runAllSync() {
       leaseWarningsSent: 0,
       proofsPurged: 0,
     };
+    let resources = {
+      nukiIssued: 0,
+      nukiCleanedUp: 0,
+      overdueAlertsSent: 0,
+    };
 
     try {
       bookings = await runScheduledSync();
@@ -56,10 +62,21 @@ async function runAllSync() {
     } catch (err) {
       errors.push(`registry: ${err instanceof Error ? err.message : String(err)}`);
     }
+    try {
+      resources = await runResourceLoansSync();
+    } catch (err) {
+      errors.push(`resources: ${err instanceof Error ? err.message : String(err)}`);
+    }
 
     return {
       ok: errors.length === 0,
-      summary: { ...bookings, ...registry },
+      summary: {
+        ...bookings,
+        ...registry,
+        resourceNukiIssued: resources.nukiIssued,
+        resourceNukiCleanedUp: resources.nukiCleanedUp,
+        resourceOverdueAlertsSent: resources.overdueAlertsSent,
+      },
       ...(errors.length > 0 ? { errors } : {}),
     };
   });

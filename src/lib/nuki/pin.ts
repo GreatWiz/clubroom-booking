@@ -33,11 +33,35 @@ export function generateNukiPin(existingCodes: Iterable<string | number> = []): 
   throw new Error('Unable to generate a unique Nuki Keypad PIN after 500 attempts');
 }
 
+export type NukiAuthPurpose =
+  | 'clubroom'
+  | 'chairs_pickup'
+  | 'chairs_return'
+  | 'fridge_dropoff'
+  | 'fridge_pickup';
+
+const PURPOSE_TAG: Record<Exclude<NukiAuthPurpose, 'clubroom'>, string> = {
+  chairs_pickup: 'CP',
+  chairs_return: 'CR',
+  fridge_dropoff: 'FP',
+  fridge_pickup: 'FR',
+};
+
 /**
  * Nuki limits keypad authorization names to 20 characters.
+ * Uses distinct tags (`CP`/`CR`/`FP`/`FR`) for chair & fridge windows so they never collide
+ * with Club Room booking names in `app_invite` lookups or Nuki Web audit logs.
  */
-export function formatNukiAuthName(apartment: string, date: string, startTime: string): string {
+export function formatNukiAuthName(
+  apartment: string,
+  date: string,
+  startTime: string,
+  purpose: NukiAuthPurpose = 'clubroom'
+): string {
   const shortDate = date.slice(5); // MM-DD
-  const raw = `Apt${apartment} ${shortDate} ${startTime}`;
-  return raw.slice(0, 20);
+  if (purpose === 'clubroom') {
+    return `Apt${apartment} ${shortDate} ${startTime}`.slice(0, 20);
+  }
+  const tag = PURPOSE_TAG[purpose];
+  return `A${apartment} ${tag} ${shortDate} ${startTime}`.slice(0, 20);
 }

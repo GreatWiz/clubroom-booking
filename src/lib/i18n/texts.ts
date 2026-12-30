@@ -38,6 +38,7 @@ export const TEXT_GROUP_LABELS: Record<string, string> = {
   home: 'לוח שנה ומסך ראשי',
   order: 'טופס הזמנה ותקנון',
   bookings: 'ההזמנות שלי ומפתח Nuki',
+  resources: 'השאלת כיסאות ושימוש במקרר',
   wizard: 'אשף צילומי לפני ואחרי',
   admin: 'מסך ועד הבית',
   status: 'סטטוסים ותוויות',

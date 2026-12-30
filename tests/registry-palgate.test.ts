@@ -456,19 +456,31 @@ describe('End-to-End Registry, Committee-Only Approvals, Multi-Gate Fan-Out & Cl
       authenticated: false,
       isAdmin: false,
     });
-    expect(guestMods.map((m) => m.id)).toEqual(['clubroom', 'register']);
+    expect(guestMods.map((m) => m.id)).toEqual(['clubroom', 'resources', 'register']);
 
     const residentMods = getVisiblePortalModules(DEFAULT_SETTINGS, {
       authenticated: true,
       isAdmin: false,
     });
-    expect(residentMods.map((m) => m.id)).toEqual(['clubroom', 'apartment']);
+    expect(residentMods.map((m) => m.id)).toEqual(['clubroom', 'resources', 'apartment']);
 
     const adminMods = getVisiblePortalModules(
       { ...DEFAULT_SETTINGS, module_maintenance_enabled: true },
       { authenticated: true, isAdmin: true }
     );
-    expect(adminMods.map((m) => m.id)).toEqual(['clubroom', 'apartment', 'admin', 'maintenance']);
+    expect(adminMods.map((m) => m.id)).toEqual([
+      'clubroom',
+      'resources',
+      'apartment',
+      'admin',
+      'maintenance',
+    ]);
+
+    const disabledResourcesMods = getVisiblePortalModules(
+      { ...DEFAULT_SETTINGS, module_resources_enabled: false },
+      { authenticated: true, isAdmin: false }
+    );
+    expect(disabledResourcesMods.map((m) => m.id)).toEqual(['clubroom', 'apartment']);
   });
 
   afterEach(() => {

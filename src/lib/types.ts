@@ -205,9 +205,71 @@ export interface BuildingSettings {
   lease_expiry_warning_days: number;
   access_gates_json: string;
   module_registry_enabled: boolean;
+  module_resources_enabled: boolean;
   module_maintenance_enabled: boolean;
   module_notices_enabled: boolean;
   module_polls_enabled: boolean;
+  // Shared Resources (Chair Lending & Fridge Use)
+  chairs_total_inventory: number;
+  chairs_reserved_for_clubroom: number;
+  chairs_max_per_apartment: number;
+  chairs_max_loan_hours: number;
+  fridge_max_concurrent_slots: number;
+  fridge_max_loan_hours: number;
+  resource_nuki_access_enabled: boolean;
+  resource_nuki_window_minutes: number;
+  resource_handover_instructions: string;
+}
+
+export type ResourceType = 'chairs' | 'fridge';
+export type ResourceLoanStatus = 'pending' | 'confirmed' | 'returned' | 'cancelled' | 'rejected';
+export type FridgeKosherTag = '' | 'pareve' | 'dairy' | 'meat' | 'sealed_drinks';
+
+export interface ResourceLoan {
+  loan_id: string;
+  resource_type: ResourceType;
+  resident_id: string;
+  apartment: string;
+  resident_name: string;
+  quantity: number; // chairs count (1..N) or fridge slots (1)
+  kosher_tag: FridgeKosherTag;
+  pickup_date: string; // YYYY-MM-DD (local building date)
+  pickup_time: string; // HH:mm
+  return_date: string; // YYYY-MM-DD (local building date)
+  return_time: string; // HH:mm
+  start_iso: string; // UTC ISO-8601
+  end_iso: string; // UTC ISO-8601
+  status: ResourceLoanStatus;
+  notes: string;
+  admin_notes: string;
+  nuki_pickup_auth_id: string;
+  nuki_pickup_code: string;
+  nuki_pickup_status: NukiStatus;
+  nuki_return_auth_id: string;
+  nuki_return_code: string;
+  nuki_return_status: NukiStatus;
+  returned_at: string;
+  returned_by: string;
+  overdue_alert_sent: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface PublicResourceLoanEvent {
+  loan_id: string;
+  resource_type: ResourceType;
+  quantity: number;
+  kosher_tag: FridgeKosherTag;
+  pickup_date: string;
+  pickup_time: string;
+  return_date: string;
+  return_time: string;
+  start_iso: string;
+  end_iso: string;
+  status: ResourceLoanStatus;
+  overdue: boolean;
+  apartment?: string;
+  is_mine: boolean;
 }
 
 export type CheckpointStage = 'both' | 'before' | 'after' | 'booking';
@@ -426,9 +488,20 @@ export const DEFAULT_SETTINGS: BuildingSettings = {
   lease_expiry_warning_days: 30,
   access_gates_json: JSON.stringify(DEFAULT_ACCESS_GATES),
   module_registry_enabled: true,
+  module_resources_enabled: true,
   module_maintenance_enabled: false,
   module_notices_enabled: false,
   module_polls_enabled: false,
+  chairs_total_inventory: 40,
+  chairs_reserved_for_clubroom: 16,
+  chairs_max_per_apartment: 15,
+  chairs_max_loan_hours: 96,
+  fridge_max_concurrent_slots: 3,
+  fridge_max_loan_hours: 72,
+  resource_nuki_access_enabled: false,
+  resource_nuki_window_minutes: 30,
+  resource_handover_instructions:
+    'תיאום פתיחת המועדון לאיסוף והחזרה מתבצע מול ועד הבית או בעל/ת המפתח.',
 };
 
 export const DEFAULT_CHECKPOINTS: PhotoCheckpoint[] = [

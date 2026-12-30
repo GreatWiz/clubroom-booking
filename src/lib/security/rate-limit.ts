@@ -294,6 +294,9 @@ export const LIMITS = {
   /** Booking churn per resident. */
   bookingCreateDay: { limit: 5, windowMs: DAY },
   bookingCancelDay: { limit: 10, windowMs: DAY },
+  /** Resource loan (chairs / fridge) churn per apartment. */
+  loanCreateAptDay: { limit: 4, windowMs: DAY },
+  loanMutateAptDay: { limit: 8, windowMs: DAY },
   /** Anonymous rules-PDF downloads per IP. */
   rulesPdfIpMinute: { limit: 30, windowMs: MINUTE },
 } as const satisfies Record<string, LimitRule | number>;

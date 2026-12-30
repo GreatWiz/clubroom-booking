@@ -2,6 +2,7 @@ import type { BuildingSettings } from '@/lib/types';
 
 export type PortalModuleId =
   | 'clubroom'
+  | 'resources'
   | 'apartment'
   | 'register'
   | 'admin'
@@ -14,7 +15,7 @@ export interface PortalModuleDefinition {
   href: string;
   titleKey: string;
   descriptionKey: string;
-  icon: 'calendar' | 'building' | 'user-plus' | 'shield' | 'wrench' | 'megaphone' | 'vote';
+  icon: 'calendar' | 'package' | 'building' | 'user-plus' | 'shield' | 'wrench' | 'megaphone' | 'vote';
   audience: 'public' | 'guest_only' | 'authenticated' | 'admin';
   comingSoon?: boolean;
   isEnabled: (settings: BuildingSettings) => boolean;
@@ -29,6 +30,15 @@ export const PORTAL_MODULES: PortalModuleDefinition[] = [
     icon: 'calendar',
     audience: 'public',
     isEnabled: () => true,
+  },
+  {
+    id: 'resources',
+    href: '/resources',
+    titleKey: 'hub.module.resources.title',
+    descriptionKey: 'hub.module.resources.desc',
+    icon: 'package',
+    audience: 'public',
+    isEnabled: (s) => s.module_resources_enabled !== false,
   },
   {
     id: 'apartment',

@@ -6,6 +6,7 @@ import type {
   BookingStatus,
   CheckpointStage,
   CommitteeRequestStatus,
+  FridgeKosherTag,
   NukiMode,
   NukiStatus,
   OccupancyRole,
@@ -14,6 +15,8 @@ import type {
   RegistrationRequestType,
   ResidentRole,
   ResidentStatus,
+  ResourceLoanStatus,
+  ResourceType,
 } from '@/lib/types';
 
 export const BOOKING_STATUS_HE: Record<BookingStatus, string> = {
@@ -122,4 +125,25 @@ export const COMMITTEE_STATUS_HE: Record<CommitteeRequestStatus, string> = {
   approved: 'אושר',
   rejected: 'נדחה',
   cancelled: 'בוטל',
+};
+
+export const RESOURCE_TYPE_HE: Record<ResourceType, string> = {
+  chairs: 'כיסאות',
+  fridge: 'מקרר המועדון',
+};
+
+export const RESOURCE_LOAN_STATUS_HE: Record<ResourceLoanStatus, string> = {
+  pending: 'ממתין לאישור',
+  confirmed: 'מאושר',
+  returned: 'הוחזר / פונה',
+  cancelled: 'בוטל',
+  rejected: 'נדחה',
+};
+
+export const FRIDGE_KOSHER_TAG_HE: Record<FridgeKosherTag, string> = {
+  '': 'לא צוין',
+  pareve: 'פרווה',
+  dairy: 'חלבי',
+  meat: 'בשרי',
+  sealed_drinks: 'שתייה סגורה',
 };

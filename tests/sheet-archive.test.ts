@@ -456,4 +456,83 @@ describe('Yearly Sheet Archive & Prune Planner', () => {
     expect(plan.summary.AccessCredentials.pruned).toBe(0);
     expect(plan.summary.AuditLog.pruned).toBe(0);
   });
+
+  it('redacts both ResourceLoans Nuki PIN columns in backups and holds back unreturned or unsettled-Nuki loans', () => {
+    const now = new Date('2027-01-15T03:00:00.000Z');
+    const snap = makeEmptySnapshot();
+
+    const makeLoanRow = (
+      id: string,
+      status: 'confirmed' | 'returned' | 'cancelled',
+      endIso: string,
+      pickupCode: string,
+      pickupStatus: 'not_required' | 'issued' | 'cleaned_up' | 'revoked',
+      returnCode: string,
+      returnStatus: 'not_required' | 'issued' | 'cleaned_up' | 'revoked'
+    ): string[] => [
+      id,
+      'chairs',
+      'RES-1',
+      '4B',
+      'Dana Cohen',
+      '8',
+      '',
+      '2026-04-01',
+      '10:00',
+      '2026-04-02',
+      '10:00',
+      '2026-04-01T07:00:00.000Z',
+      endIso,
+      status,
+      'family dinner',
+      '', // col 15: admin_notes
+      'AUTH-P', // col 16: nuki_pickup_auth_id
+      pickupCode, // col 17: nuki_pickup_code
+      pickupStatus, // col 18: nuki_pickup_status
+      'AUTH-R', // col 19: nuki_return_auth_id
+      returnCode, // col 20: nuki_return_code
+      returnStatus, // col 21: nuki_return_status
+      status === 'returned' ? '2026-04-02T11:00:00.000Z' : '',
+      status === 'returned' ? 'RES-1' : '',
+      'false',
+      '2026-03-25T10:00:00.000Z',
+      '2026-04-02T11:00:00.000Z',
+    ];
+
+    snap.tabs[SHEET_TABS.RESOURCE_LOANS] = [
+      // 1. Returned & cleaned up old loan -> eligible to prune
+      makeLoanRow('LN-OLD-OK', 'returned', '2026-04-02T07:00:00.000Z', '111222', 'cleaned_up', '333444', 'cleaned_up'),
+      // 2. Old unreturned confirmed loan -> MUST be held back!
+      makeLoanRow('LN-UNRETURNED', 'confirmed', '2026-04-02T07:00:00.000Z', '555666', 'issued', '777888', 'issued'),
+      // 3. Returned loan whose return Nuki PIN is still 'issued' -> MUST be held back!
+      makeLoanRow('LN-UNSETTLED-NUKI', 'returned', '2026-04-02T07:00:00.000Z', '999111', 'cleaned_up', '888222', 'issued'),
+    ];
+
+    const backup = buildRedactedBackupSnapshot({
+      snapshot: snap,
+      year: 2026,
+      retainDays: 90,
+      cutoffIso: '2026-10-17T03:00:00.000Z',
+      archivedAt: now.toISOString(),
+    });
+    const backupJson = JSON.stringify(backup);
+    expect(backupJson).not.toContain('111222');
+    expect(backupJson).not.toContain('333444');
+    expect(backupJson).not.toContain('555666');
+    expect(backupJson).not.toContain('777888');
+    expect(backupJson).not.toContain('999111');
+    expect(backupJson).not.toContain('888222');
+    // Both PIN columns (idx 17 and idx 20) are redacted
+    expect(backup.tabs[SHEET_TABS.RESOURCE_LOANS][0][17]).toBe('[REDACTED]');
+    expect(backup.tabs[SHEET_TABS.RESOURCE_LOANS][0][20]).toBe('[REDACTED]');
+    expect(verifyBackupSnapshot(backup).valid).toBe(true);
+
+    const plan = classifyArchivePlan(snap, { year: 2026, retainDays: 90, now });
+    expect(plan.summary.ResourceLoans.pruned).toBe(1);
+    expect(plan.summary.ResourceLoans.kept).toBe(2);
+    expect(plan.keptTabs[SHEET_TABS.RESOURCE_LOANS].map((r) => r[0])).toEqual([
+      'LN-UNRETURNED',
+      'LN-UNSETTLED-NUKI',
+    ]);
+  });
 });

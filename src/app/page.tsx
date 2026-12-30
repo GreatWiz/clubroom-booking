@@ -8,6 +8,7 @@ import {
   KeyRound,
   LogIn,
   Megaphone,
+  Package,
   ShieldCheck,
   UserPlus,
   Vote,
@@ -24,7 +25,7 @@ interface PortalModuleItem {
   href: string;
   titleKey: string;
   descriptionKey: string;
-  icon: 'calendar' | 'building' | 'user-plus' | 'shield' | 'wrench' | 'megaphone' | 'vote';
+  icon: 'calendar' | 'package' | 'building' | 'user-plus' | 'shield' | 'wrench' | 'megaphone' | 'vote';
   comingSoon?: boolean;
 }
 
@@ -47,6 +48,13 @@ interface PortalSummary {
     myActiveBookingsCount?: number;
     nextBookingDate?: string | null;
   };
+  resources?: {
+    availableChairs: number;
+    totalChairs: number;
+    availableFridgeSlots: number;
+    totalFridgeSlots: number;
+    myActiveLoansCount?: number;
+  };
   apartment?: {
     activeParkingPhones: number;
     maxParkingPhones: number;
@@ -57,6 +65,7 @@ interface PortalSummary {
   admin?: {
     pendingRequests: number;
     pendingProvisioning: number;
+    overdueResources?: number;
   };
 }
 
@@ -64,6 +73,8 @@ function ModuleIcon({ name }: { name: PortalModuleItem['icon'] }) {
   switch (name) {
     case 'calendar':
       return <CalendarDays size={22} />;
+    case 'package':
+      return <Package size={22} />;
     case 'building':
       return <Building2 size={22} />;
     case 'user-plus':
@@ -152,6 +163,21 @@ export default function BuildingHubPage() {
         </span>
       );
     }
+    if (mod.id === 'resources' && summary?.resources) {
+      if (summary.authenticated && (summary.resources.myActiveLoansCount ?? 0) > 0) {
+        return (
+          <span className="badge badge-accent">
+            {summary.resources.myActiveLoansCount} השאלות פעילות
+          </span>
+        );
+      }
+      return (
+        <span className="badge badge-success">
+          {summary.resources.availableChairs}/{summary.resources.totalChairs} כיסאות ·{' '}
+          {summary.resources.availableFridgeSlots}/{summary.resources.totalFridgeSlots} מקרר
+        </span>
+      );
+    }
     if (mod.id === 'apartment' && summary?.apartment) {
       if (summary.apartment.pendingOwnerEndorsements > 0) {
         return (
@@ -170,10 +196,12 @@ export default function BuildingHubPage() {
       return <span className="badge badge-accent">רישום מהיר · 2 דק׳</span>;
     }
     if (mod.id === 'admin' && summary?.admin) {
-      const total = summary.admin.pendingRequests + summary.admin.pendingProvisioning;
+      const overdue = summary.admin.overdueResources ?? 0;
+      const total = summary.admin.pendingRequests + summary.admin.pendingProvisioning + overdue;
       return total > 0 ? (
         <span className="badge badge-warn">
           {summary.admin.pendingRequests} בקשות · {summary.admin.pendingProvisioning} בתור PalGate
+          {overdue > 0 ? ` · ${overdue} ציוד באיחור` : ''}
         </span>
       ) : (
         <span className="badge badge-success">הכל מעודכן</span>

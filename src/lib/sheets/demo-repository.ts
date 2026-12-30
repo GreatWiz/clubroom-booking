@@ -13,6 +13,7 @@ import type {
   PhotoCheckpoint,
   RegistrationRequest,
   Resident,
+  ResourceLoan,
 } from '@/lib/types';
 import { DEFAULT_CHECKPOINTS, DEFAULT_SETTINGS } from '@/lib/types';
 
@@ -28,6 +29,7 @@ interface DemoStore {
   apartments?: Apartment[];
   accessCredentials?: AccessCredential[];
   registrationRequests?: RegistrationRequest[];
+  resourceLoans?: ResourceLoan[];
 }
 
 const DEMO_DIR = path.join(process.cwd(), '.demo-data');
@@ -468,7 +470,76 @@ function buildInitialDemoStore(): DemoStore {
     apartments: buildDemoApartments(nowIso),
     accessCredentials: buildDemoCredentials(nowIso),
     registrationRequests: buildDemoRequests(nowIso),
+    resourceLoans: buildDemoResourceLoans(nowIso),
   };
+}
+
+function buildDemoResourceLoans(nowIso: string): ResourceLoan[] {
+  const now = new Date();
+  const fmt = (d: Date) => d.toISOString().slice(0, 10);
+  const tomorrow = fmt(new Date(now.getTime() + 24 * 60 * 60 * 1000));
+  const inThreeDays = fmt(new Date(now.getTime() + 3 * 24 * 60 * 60 * 1000));
+  const inTwoDays = fmt(new Date(now.getTime() + 2 * 24 * 60 * 60 * 1000));
+  return [
+    {
+      loan_id: 'LN-DEMO-CHAIRS-1',
+      resource_type: 'chairs',
+      resident_id: 'RES-002',
+      apartment: '7ג',
+      resident_name: 'עומר שפירא',
+      quantity: 10,
+      kosher_tag: '',
+      pickup_date: tomorrow,
+      pickup_time: '13:00',
+      return_date: inThreeDays,
+      return_time: '10:00',
+      start_iso: new Date(`${tomorrow}T11:00:00.000Z`).toISOString(),
+      end_iso: new Date(`${inThreeDays}T08:00:00.000Z`).toISOString(),
+      status: 'confirmed',
+      notes: 'ארוחת שבת משפחתית בדירה',
+      admin_notes: '',
+      nuki_pickup_auth_id: '',
+      nuki_pickup_code: '',
+      nuki_pickup_status: 'not_required',
+      nuki_return_auth_id: '',
+      nuki_return_code: '',
+      nuki_return_status: 'not_required',
+      returned_at: '',
+      returned_by: '',
+      overdue_alert_sent: false,
+      created_at: nowIso,
+      updated_at: nowIso,
+    },
+    {
+      loan_id: 'LN-DEMO-FRIDGE-1',
+      resource_type: 'fridge',
+      resident_id: 'RES-003',
+      apartment: '9ד',
+      resident_name: 'נועה ברק',
+      quantity: 1,
+      kosher_tag: 'dairy',
+      pickup_date: tomorrow,
+      pickup_time: '15:00',
+      return_date: inTwoDays,
+      return_time: '19:00',
+      start_iso: new Date(`${tomorrow}T13:00:00.000Z`).toISOString(),
+      end_iso: new Date(`${inTwoDays}T17:00:00.000Z`).toISOString(),
+      status: 'confirmed',
+      notes: 'עוגת גבינה ומגשי גבינות לאירוח',
+      admin_notes: '',
+      nuki_pickup_auth_id: '',
+      nuki_pickup_code: '',
+      nuki_pickup_status: 'not_required',
+      nuki_return_auth_id: '',
+      nuki_return_code: '',
+      nuki_return_status: 'not_required',
+      returned_at: '',
+      returned_by: '',
+      overdue_alert_sent: false,
+      created_at: nowIso,
+      updated_at: nowIso,
+    },
+  ];
 }
 
 export class DemoFileRepository implements DataRepository {
@@ -482,8 +553,17 @@ export class DemoFileRepository implements DataRepository {
       const parsed = JSON.parse(fs.readFileSync(DEMO_FILE, 'utf8')) as DemoStore;
       let dirty = false;
       const nowIso = new Date().toISOString();
-      if (!parsed.settings || parsed.settings.access_gates_json === undefined) {
-        parsed.settings = { ...DEFAULT_SETTINGS, ...(parsed.settings ?? {}) };
+      const mergedSettings: BuildingSettings = {
+        ...DEFAULT_SETTINGS,
+        ...(parsed.settings ?? {}),
+      };
+      if (
+        !parsed.settings ||
+        Object.keys(DEFAULT_SETTINGS).some(
+          (k) => (parsed.settings as unknown as Record<string, unknown>)[k] === undefined
+        )
+      ) {
+        parsed.settings = mergedSettings;
         dirty = true;
       }
       if (Array.isArray(parsed.residents)) {
@@ -508,6 +588,10 @@ export class DemoFileRepository implements DataRepository {
       }
       if (!parsed.registrationRequests) {
         parsed.registrationRequests = buildDemoRequests(nowIso);
+        dirty = true;
+      }
+      if (!parsed.resourceLoans) {
+        parsed.resourceLoans = buildDemoResourceLoans(nowIso);
         dirty = true;
       }
       if (dirty) this.save(parsed);
@@ -759,6 +843,37 @@ export class DemoFileRepository implements DataRepository {
     const idx = store.registrationRequests.findIndex((r) => r.request_id === request.request_id);
     if (idx === -1) store.registrationRequests.push(updated);
     else store.registrationRequests[idx] = updated;
+    this.save(store);
+    return updated;
+  }
+
+  async listResourceLoans(): Promise<ResourceLoan[]> {
+    return this.load().resourceLoans ?? [];
+  }
+
+  async findResourceLoanById(loanId: string): Promise<ResourceLoan | null> {
+    return (this.load().resourceLoans ?? []).find((l) => l.loan_id === loanId) ?? null;
+  }
+
+  async createResourceLoan(loan: ResourceLoan): Promise<ResourceLoan> {
+    const store = this.load();
+    store.resourceLoans = store.resourceLoans ?? [];
+    store.resourceLoans.push(loan);
+    this.save(store);
+    return loan;
+  }
+
+  async updateResourceLoan(loanId: string, patch: Partial<ResourceLoan>): Promise<ResourceLoan> {
+    const store = this.load();
+    store.resourceLoans = store.resourceLoans ?? [];
+    const idx = store.resourceLoans.findIndex((l) => l.loan_id === loanId);
+    if (idx === -1) throw new Error(`Resource loan not found: ${loanId}`);
+    const updated: ResourceLoan = {
+      ...store.resourceLoans[idx],
+      ...patch,
+      updated_at: new Date().toISOString(),
+    };
+    store.resourceLoans[idx] = updated;
     this.save(store);
     return updated;
   }
