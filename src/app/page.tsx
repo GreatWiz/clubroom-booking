@@ -210,52 +210,55 @@ export default function BuildingHubPage() {
     return null;
   }
 
+  const totalMyActive =
+    (summary.clubroom?.myActiveBookingsCount ?? 0) + (summary.resources?.myActiveLoansCount ?? 0);
+
   return (
-    <div className="stack-lg">
-      {/* Hero Card */}
-      <section className="card stack-md" style={{ background: 'linear-gradient(135deg, var(--surface) 0%, var(--surface-tint) 100%)' }}>
+    <div className="stack-md">
+      {/* Compact Hero Card */}
+      <section
+        className="card stack-sm"
+        style={{ background: 'linear-gradient(135deg, var(--surface) 0%, var(--surface-tint) 100%)' }}
+      >
         {!summary.authenticated || !res ? (
           <>
-            <div className="stack-sm">
-              <span className="badge badge-success" style={{ alignSelf: 'flex-start' }}>
-                {t('hub.badgeWelcome')}
-              </span>
+            <div className="stack-xs">
               <h1 className="page-title">{t('hub.heroTitle', { building: buildingName })}</h1>
-              <p className="page-subtitle" style={{ maxWidth: 640 }}>
+              <p className="page-subtitle" style={{ maxWidth: 580 }}>
                 {t('hub.heroSubtitle')}
               </p>
             </div>
-            <div className="row" style={{ gap: 10 }}>
-              <Link href="/register" className="btn btn-primary btn-lg">
-                <UserPlus size={17} />
+            <div className="row" style={{ gap: 10, marginTop: 4 }}>
+              <Link href="/register" className="btn btn-primary">
+                <UserPlus size={16} />
                 {t('hub.ctaRegister')}
               </Link>
-              <Link href="/login" className="btn btn-secondary btn-lg">
-                <LogIn size={17} />
+              <Link href="/login" className="btn btn-secondary">
+                <LogIn size={16} />
                 {t('hub.ctaLogin')}
               </Link>
             </div>
           </>
         ) : (
-          <div className="row-between" style={{ gap: 14 }}>
-            <div className="stack-xs">
-              <h1 className="page-title" style={{ fontSize: 24 }}>
+          <div className="row-between" style={{ gap: 12 }}>
+            <div>
+              <h1 className="page-title" style={{ fontSize: 22 }}>
                 שלום {res.full_name.split(' ')[0]}
               </h1>
-              <p className="page-subtitle">
+              <p className="page-subtitle" style={{ marginTop: 3 }}>
                 דירה {res.apartment} · {OCCUPANCY_ROLE_HE[res.occupancy_role]}
                 {res.role === 'admin' ? ' · ועד הבית' : ''}
               </p>
             </div>
             <div className="row" style={{ gap: 8 }}>
-              <span className={`badge ${res.clubroom_enabled ? 'badge-success' : 'badge-neutral'}`}>
-                <KeyRound size={13} />
-                {res.clubroom_enabled ? 'מועדון: פעיל' : 'מועדון: לא פעיל'}
-              </span>
-              {summary.apartment && (
-                <span className="badge badge-accent">
-                  PalGate: {summary.apartment.activeParkingPhones}/{summary.apartment.maxParkingPhones}
-                </span>
+              {res.clubroom_enabled ? (
+                <Link href="/bookings" className="btn btn-primary btn-sm">
+                  <KeyRound size={15} />
+                  {t('bookings.title')}
+                  {totalMyActive > 0 ? ` (${totalMyActive})` : ''}
+                </Link>
+              ) : (
+                <span className="badge badge-neutral">מועדון: לא פעיל</span>
               )}
             </div>
           </div>
@@ -268,7 +271,7 @@ export default function BuildingHubPage() {
           className={`alert ${summary.announcement.type === 'warn' ? 'alert-warn' : 'alert-info'}`}
           style={{ display: 'flex', alignItems: 'flex-start', gap: 10 }}
         >
-          <Megaphone size={18} style={{ flexShrink: 0, marginTop: 2 }} />
+          <Megaphone size={17} style={{ flexShrink: 0, marginTop: 2 }} />
           <div>
             <strong>{t('hub.noticeTitle')}: </strong>
             <span>{summary.announcement.text}</span>
@@ -280,28 +283,20 @@ export default function BuildingHubPage() {
       <section className="hub-grid">
         {summary.modules.map((mod) => {
           const cardContent = (
-            <div className="stack-sm" style={{ height: '100%', justifyContent: 'space-between' }}>
-              <div className="stack-sm">
-                <div className="row-between">
-                  <span className="hub-module-icon">
-                    <ModuleIcon name={mod.icon} />
-                  </span>
-                  {renderModuleBadge(mod)}
-                </div>
-                <div style={{ fontWeight: 700, fontSize: 17 }}>{t(mod.titleKey)}</div>
-                <p style={{ margin: 0, fontSize: 13.5, color: 'var(--ink-muted)', lineHeight: 1.55 }}>
-                  {t(mod.descriptionKey)}
-                </p>
+            <div className="stack-xs" style={{ height: '100%' }}>
+              <div className="row-between" style={{ gap: 8 }}>
+                <span className="hub-module-icon">
+                  <ModuleIcon name={mod.icon} />
+                </span>
+                {renderModuleBadge(mod)}
               </div>
-              {!mod.comingSoon && (
-                <div
-                  className="row"
-                  style={{ fontSize: 13, fontWeight: 600, color: 'var(--primary)', marginTop: 6 }}
-                >
-                  <span>פתיחה</span>
-                  <ArrowLeft size={14} />
-                </div>
-              )}
+              <div className="row-between" style={{ marginTop: 6, gap: 6 }}>
+                <span style={{ fontWeight: 700, fontSize: 16.5 }}>{t(mod.titleKey)}</span>
+                {!mod.comingSoon && <ArrowLeft size={15} color="var(--primary)" />}
+              </div>
+              <p style={{ margin: 0, fontSize: 13.5, color: 'var(--ink-muted)', lineHeight: 1.45 }}>
+                {t(mod.descriptionKey)}
+              </p>
             </div>
           );
 
@@ -319,33 +314,6 @@ export default function BuildingHubPage() {
             </Link>
           );
         })}
-
-        {/* Subtle quick link to My Bookings when logged in */}
-        {summary.authenticated && res?.clubroom_enabled && (
-          <Link href="/bookings" className="card hub-module-card">
-            <div className="stack-sm" style={{ height: '100%', justifyContent: 'space-between' }}>
-              <div className="stack-sm">
-                <div className="row-between">
-                  <span className="hub-module-icon">
-                    <KeyRound size={22} />
-                  </span>
-                  <span className="badge badge-neutral">קוד Nuki וצילומים</span>
-                </div>
-                <div style={{ fontWeight: 700, fontSize: 17 }}>{t('bookings.title')}</div>
-                <p style={{ margin: 0, fontSize: 13.5, color: 'var(--ink-muted)', lineHeight: 1.55 }}>
-                  {t('bookings.subtitle')}
-                </p>
-              </div>
-              <div
-                className="row"
-                style={{ fontSize: 13, fontWeight: 600, color: 'var(--primary)', marginTop: 6 }}
-              >
-                <span>להזמנות שלי</span>
-                <ArrowLeft size={14} />
-              </div>
-            </div>
-          </Link>
-        )}
       </section>
     </div>
   );

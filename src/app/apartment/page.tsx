@@ -401,15 +401,15 @@ export default function ApartmentPortalPage() {
   const intercomFull = quotas.intercomPhones.used >= quotas.intercomPhones.limit;
 
   return (
-    <div className="stack-lg">
+    <div className="stack-md">
       {toast && <div className="alert alert-success">{toast}</div>}
       {error && <div className="alert alert-error">{error}</div>}
 
       {/* Apartment Header Card */}
-      <section className="card row-between" style={{ gap: 16 }}>
+      <section className="card row-between" style={{ gap: 14 }}>
         <div className="stack-xs">
-          <div className="row" style={{ gap: 10 }}>
-            <h1 className="page-title" style={{ fontSize: 24 }}>
+          <div className="row" style={{ gap: 8 }}>
+            <h1 className="page-title" style={{ fontSize: 22 }}>
               דירה {apartment.apartment_id}
             </h1>
             <span className="badge badge-success">
@@ -430,10 +430,9 @@ export default function ApartmentPortalPage() {
               </select>
             )}
           </div>
-          <div style={{ fontSize: 13.5, color: 'var(--ink-muted)' }}>
+          <div style={{ fontSize: 13, color: 'var(--ink-muted)' }}>
             {apartment.floor ? `קומה ${apartment.floor} · ` : ''}
-            חניה מוקצית: <strong>{apartment.parking_spots || 'לא הוגדר'}</strong> · שערי PalGate:{' '}
-            <strong>{gates.parking.map((g) => g.name).join(' + ') || 'לא הוגדר'}</strong>
+            חניה: <strong>{apartment.parking_spots || 'לא הוגדר'}</strong>
           </div>
         </div>
 
@@ -527,11 +526,11 @@ export default function ApartmentPortalPage() {
             <div className="grid-2">
               <div className="field">
                 <label className="label">תחילת שכירות</label>
-                <input className="input" type="date" value={tenantLeaseStart} onChange={(e) => setTenantLeaseStart(e.target.value)} />
+                <input className="input" type="date" dir="ltr" value={tenantLeaseStart} onChange={(e) => setTenantLeaseStart(e.target.value)} />
               </div>
               <div className="field">
                 <label className="label">סיום שכירות</label>
-                <input className="input" type="date" value={tenantLeaseEnd} onChange={(e) => setTenantLeaseEnd(e.target.value)} />
+                <input className="input" type="date" dir="ltr" value={tenantLeaseEnd} onChange={(e) => setTenantLeaseEnd(e.target.value)} />
               </div>
             </div>
           </div>
@@ -684,7 +683,7 @@ export default function ApartmentPortalPage() {
           <section className="card stack-sm">
             <div className="row-between">
               <div className="row" style={{ gap: 6, fontWeight: 700, fontSize: 16 }}>
-                <KeyRound size={18} color="var(--primary)" /> גישה למועדון הדיירים
+                <KeyRound size={18} color="var(--primary)" /> מועדון הדיירים
               </div>
               <span className={`badge ${activeMembership.clubroom_enabled ? 'badge-success' : 'badge-neutral'}`}>
                 {activeMembership.clubroom_enabled
@@ -696,15 +695,15 @@ export default function ApartmentPortalPage() {
             </div>
             <p style={{ margin: 0, fontSize: 13.5, color: 'var(--ink-muted)' }}>
               {activeMembership.clubroom_enabled
-                ? 'חשבונך מאושר להזמנת מועדון הדיירים וקבלת קוד כניסה ל-Nuki.'
+                ? 'מאושר להזמנת המועדון, קוד Nuki והשאלת ציוד.'
                 : activeMembership.occupancy_role === 'non_resident_owner'
-                  ? 'לפי מדיניות הבניין, בעל דירה משכיר אינו מזמין את המועדון כשהדירה מושכרת.'
-                  : 'הגישה למועדון הדיירים אינה פעילה עבור חשבון זה. להפעלה יש לפנות לוועד הבית.'}
+                  ? 'כשהדירה מושכרת, הזמנת המועדון זמינה לשוכר בלבד.'
+                  : 'הגישה למועדון אינה פעילה. להפעלה פנו לוועד הבית.'}
             </p>
             {activeMembership.clubroom_enabled && (
               <div>
                 <Link href="/clubroom" className="btn btn-secondary btn-sm">
-                  מעבר ללוח מועדון הדיירים
+                  ללוח מועדון הדיירים
                 </Link>
               </div>
             )}
@@ -817,7 +816,10 @@ export default function ApartmentPortalPage() {
                 <div style={{ fontSize: 12.5, color: 'var(--ink-muted)' }}>
                   {person.phone_e164 && <span className="ltr mono">{person.phone_e164}</span>}
                   {person.lease_end_date && (
-                    <span> · תוקף שכירות עד {person.lease_end_date}</span>
+                    <span>
+                      {' '}
+                      · תוקף שכירות עד <span className="ltr mono">{person.lease_end_date}</span>
+                    </span>
                   )}
                 </div>
               </div>

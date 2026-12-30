@@ -81,22 +81,23 @@ textarea {
 .topbar-inner {
   max-width: 1040px;
   margin: 0 auto;
-  padding: 12px 18px;
+  padding: 10px 18px;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 14px;
+  gap: 12px;
 }
 
 .brand {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 9px;
+  min-width: 0;
 }
 
 .brand-mark {
-  width: 34px;
-  height: 34px;
+  width: 32px;
+  height: 32px;
   border-radius: 9px;
   overflow: hidden;
   flex-shrink: 0;
@@ -114,12 +115,16 @@ textarea {
   display: flex;
   flex-direction: column;
   line-height: 1.15;
+  min-width: 0;
 }
 
 .brand-title {
   font-weight: 700;
-  font-size: 15px;
+  font-size: 14.5px;
   letter-spacing: -0.01em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .brand-sub {
@@ -130,18 +135,19 @@ textarea {
 .desktop-nav {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 4px;
 }
 
 .nav-link {
   display: inline-flex;
   align-items: center;
-  gap: 7px;
-  padding: 8px 13px;
+  gap: 6px;
+  padding: 7px 11px;
   border-radius: 999px;
-  font-size: 14px;
+  font-size: 13.5px;
   font-weight: 500;
   color: var(--ink-muted);
+  white-space: nowrap;
   transition: background 0.16s ease, color 0.16s ease;
 }
 
@@ -158,17 +164,19 @@ textarea {
 .user-pill {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
-  padding: 5px 6px 5px 12px;
+  gap: 6px;
+  padding: 4px 5px 4px 10px;
   border-radius: 999px;
   background: var(--surface);
   border: 1px solid var(--border);
   font-size: 13px;
+  flex-shrink: 0;
 }
 
 .user-apt {
   font-weight: 700;
   color: var(--primary);
+  white-space: nowrap;
 }
 
 .main-container {
@@ -176,7 +184,7 @@ textarea {
   width: 100%;
   max-width: 1040px;
   margin: 0 auto;
-  padding: 24px 18px 96px;
+  padding: 20px 18px 92px;
 }
 
 .bottom-nav {
@@ -401,6 +409,7 @@ textarea {
   display: flex;
   flex-direction: column;
   gap: 6px;
+  min-width: 0;
 }
 
 .label {
@@ -413,6 +422,8 @@ textarea {
 .select,
 .textarea {
   width: 100%;
+  max-width: 100%;
+  min-width: 0;
   padding: 10px 12px;
   border-radius: var(--radius-sm);
   border: 1px solid var(--border-strong);
@@ -431,12 +442,19 @@ textarea {
 
 .form-grid-2 {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 12px;
 }
 
+.grid-2 > *,
+.form-grid-2 > *,
+.hub-grid > *,
+.role-grid > * {
+  min-width: 0;
+}
+
 .alert {
-  padding: 12px 14px;
+  padding: 11px 14px;
   border-radius: var(--radius-sm);
   font-size: 13.5px;
   line-height: 1.45;
@@ -476,8 +494,10 @@ textarea {
   font-size: 12px;
   font-weight: 600;
   text-transform: capitalize;
+  max-width: 100%;
 }
 
+.badge-success,
 .badge-confirmed,
 .badge-complete,
 .badge-issued,
@@ -487,6 +507,7 @@ textarea {
   color: var(--success);
 }
 
+.badge-warn,
 .badge-pending,
 .badge-partial,
 .badge-scheduled {
@@ -494,6 +515,7 @@ textarea {
   color: var(--warn);
 }
 
+.badge-danger,
 .badge-cancelled,
 .badge-rejected,
 .badge-failed,
@@ -709,23 +731,31 @@ textarea {
 /* Tabs */
 .tabs {
   display: flex;
-  gap: 6px;
+  flex-wrap: nowrap;
+  gap: 4px;
   overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: none;
   padding-bottom: 4px;
-  margin-bottom: 18px;
+  margin-bottom: 16px;
   border-bottom: 1px solid var(--border);
 }
 
+.tabs::-webkit-scrollbar {
+  display: none;
+}
+
 .tab-btn {
-  padding: 9px 14px;
+  padding: 8px 13px;
   border: none;
   background: transparent;
-  font-size: 14px;
+  font-size: 13.5px;
   font-weight: 600;
   color: var(--ink-muted);
   border-bottom: 2px solid transparent;
   cursor: pointer;
   white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .tab-btn.active {
@@ -779,6 +809,72 @@ textarea {
   border-radius: 10px;
   padding: 10px 14px;
   line-height: 1.5;
+}
+
+/* Compact inline status strip (replaces tall KPI stacks on resident screens) */
+.status-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.status-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  border-radius: 999px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  font-size: 13px;
+  color: var(--ink-muted);
+}
+
+.status-pill strong {
+  color: var(--ink);
+  font-weight: 700;
+}
+
+/* Collapsible secondary info cards */
+.collapsible-card {
+  padding: 0;
+  overflow: hidden;
+}
+
+.collapsible-card > summary {
+  list-style: none;
+  cursor: pointer;
+  padding: 14px 18px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-weight: 700;
+  font-size: 15px;
+  user-select: none;
+}
+
+.collapsible-card > summary::-webkit-details-marker {
+  display: none;
+}
+
+.collapsible-card > summary::after {
+  content: '▾';
+  color: var(--ink-soft);
+  font-size: 13px;
+  transition: transform 0.16s ease;
+}
+
+.collapsible-card[open] > summary::after {
+  transform: rotate(180deg);
+}
+
+.collapsible-body {
+  padding: 0 18px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
 }
 
 .mono {
@@ -853,11 +949,12 @@ textarea {
 .hub-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 16px;
+  gap: 14px;
 }
 
 .hub-module-card {
   display: block;
+  padding: 18px;
   transition: transform 0.14s ease, border-color 0.14s ease, box-shadow 0.14s ease;
 }
 
@@ -880,14 +977,15 @@ textarea {
 }
 
 .hub-module-icon {
-  width: 42px;
-  height: 42px;
-  border-radius: 12px;
+  width: 38px;
+  height: 38px;
+  border-radius: 11px;
   background: var(--surface-tint);
   color: var(--primary);
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  flex-shrink: 0;
 }
 
 .badge-accent {
@@ -904,12 +1002,12 @@ textarea {
 
 .stepper-item {
   text-align: center;
-  padding: 9px 10px;
+  padding: 8px 6px;
   border-radius: var(--radius-sm);
   border: 1px solid var(--border);
   background: var(--surface-subtle);
   color: var(--ink-muted);
-  font-size: 13px;
+  font-size: 12.5px;
   font-weight: 500;
 }
 
@@ -995,22 +1093,90 @@ textarea {
   font-weight: 600;
 }
 
-@media (max-width: 820px) {
-  .grid-2,
-  .hub-grid,
-  .role-grid {
-    grid-template-columns: 1fr;
-  }
+@media (max-width: 900px) {
   .desktop-nav {
     display: none;
   }
   .bottom-nav {
     display: block;
   }
+}
+
+@media (max-width: 820px) {
+  .grid-2,
+  .hub-grid,
+  .role-grid {
+    grid-template-columns: 1fr;
+  }
   .main-container {
-    padding: 18px 14px 96px;
+    padding: 16px 12px 92px;
   }
   .compare-grid {
     grid-template-columns: 1fr;
+  }
+  .page-header {
+    margin-bottom: 14px;
+    gap: 10px;
+  }
+}
+
+@media (max-width: 560px) {
+  .topbar-inner {
+    padding: 9px 12px;
+    gap: 8px;
+  }
+  .brand-sub,
+  .user-name-desktop {
+    display: none;
+  }
+  .card {
+    padding: 16px;
+  }
+  .hub-module-card {
+    padding: 15px;
+  }
+  .card-subtle {
+    padding: 12px;
+  }
+  .modal-backdrop {
+    padding: 10px;
+  }
+  .modal-card {
+    padding: 18px;
+  }
+  .access-pass-code {
+    font-size: 24px;
+    letter-spacing: 0.16em;
+  }
+  .demo-banner {
+    font-size: 12px;
+    padding: 6px 10px;
+  }
+  .bottom-nav-item {
+    padding: 6px 10px;
+  }
+  .collapsible-card > summary {
+    padding: 12px 14px;
+    font-size: 14.5px;
+  }
+  .collapsible-body {
+    padding: 0 14px 14px;
+  }
+}
+
+.resource-type-toggle {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+@media (max-width: 420px) {
+  .form-grid-2 {
+    grid-template-columns: 1fr;
+  }
+  .resource-type-toggle .btn-lg {
+    padding: 11px 10px;
+    font-size: 14px;
+    gap: 6px;
   }
 }

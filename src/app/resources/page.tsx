@@ -410,7 +410,7 @@ export default function ResourcesPage() {
       : data.settings.fridge_max_loan_hours;
 
   return (
-    <div className="stack-lg">
+    <div className="stack-md">
       {/* Header */}
       <div className="page-header">
         <div>
@@ -422,36 +422,24 @@ export default function ResourcesPage() {
         </Link>
       </div>
 
-      {/* Live Availability Summary */}
-      <div className="kpi-grid">
-        <div className="kpi-card">
-          <span className="kpi-label">כיסאות פנויים (24 ש׳ קרובות)</span>
-          <span className="kpi-value">
-            {data.availability.chairsAvailableNow}/{data.availability.chairsTotal}
-          </span>
-          <span className="kpi-sub">
-            עד {data.settings.chairs_max_per_apartment} לדירה · {data.settings.chairs_reserved_for_clubroom}{' '}
-            שמורים בעת אירוע במועדון
-          </span>
-        </div>
-        <div className="kpi-card">
-          <span className="kpi-label">מקום במקרר (24 ש׳ קרובות)</span>
-          <span className="kpi-value">
-            {data.availability.fridgeAvailableNow}/{data.availability.fridgeTotal}
-          </span>
-          <span className="kpi-sub">עד {data.settings.fridge_max_loan_hours} שעות לשריון</span>
-        </div>
-        <div className="kpi-card">
-          <span className="kpi-label">שיטת איסוף והחזרה</span>
-          <span className="kpi-value" style={{ fontSize: 18 }}>
-            {data.settings.resource_nuki_access_enabled ? 'קוד Nuki זמני' : 'תיאום ידני'}
-          </span>
-          <span className="kpi-sub">
-            {data.settings.resource_nuki_access_enabled
-              ? `חלון ${data.settings.resource_nuki_window_minutes} דק׳ לאיסוף והחזרה`
-              : 'ללא קוד דלת אוטומטי'}
-          </span>
-        </div>
+      {/* Compact Live Availability Strip */}
+      <div className="status-strip" aria-label="זמינות נוכחית">
+        <span className="status-pill">
+          <Armchair size={14} color="var(--primary)" />
+          כיסאות: <strong>{data.availability.chairsAvailableNow}/{data.availability.chairsTotal}</strong>
+          <span style={{ fontSize: 12 }}>(עד {data.settings.chairs_max_per_apartment} לדירה)</span>
+        </span>
+        <span className="status-pill">
+          <Refrigerator size={14} color="var(--primary)" />
+          מקרר: <strong>{data.availability.fridgeAvailableNow}/{data.availability.fridgeTotal}</strong>
+        </span>
+        <span className="status-pill">
+          <KeyRound size={14} color="var(--primary)" />
+          <strong>{data.settings.resource_nuki_access_enabled ? 'קוד Nuki זמני' : 'תיאום ידני'}</strong>
+          {data.settings.resource_nuki_access_enabled && (
+            <span style={{ fontSize: 12 }}>({data.settings.resource_nuki_window_minutes} דק׳)</span>
+          )}
+        </span>
       </div>
 
       {successMsg && (
@@ -472,7 +460,7 @@ export default function ResourcesPage() {
       <div className="grid-2">
         <section className="card stack-md">
           {/* Resource Type Selector */}
-          <div className="form-grid-2">
+          <div className="resource-type-toggle">
             <button
               id="tab-resource-chairs"
               type="button"
@@ -776,61 +764,64 @@ export default function ResourcesPage() {
           )}
         </section>
 
-        {/* Handover Info + Building Coordination Board */}
-        <div className="stack-md">
+        {/* Handover Info + Collapsible Building Coordination */}
+        <div className="stack-sm">
           <section className="card stack-sm">
-            <h2 style={{ margin: 0, fontSize: 17 }}>
-              <Info size={16} style={{ verticalAlign: 'text-bottom', marginLeft: 6 }} />
+            <h2 style={{ margin: 0, fontSize: 15.5 }}>
+              <Info size={15} style={{ verticalAlign: 'text-bottom', marginLeft: 6 }} />
               {t('resources.handoverTitle')}
             </h2>
-            <p style={{ margin: 0, fontSize: 14, color: 'var(--ink-muted)', lineHeight: 1.6 }}>
+            <p style={{ margin: 0, fontSize: 13.5, color: 'var(--ink-muted)', lineHeight: 1.55 }}>
               {data.settings.resource_handover_instructions}
             </p>
             {data.settings.resource_nuki_access_enabled && (
-              <div className="alert alert-info" style={{ fontSize: 13 }}>
-                <KeyRound size={14} style={{ verticalAlign: 'text-bottom', marginLeft: 5 }} />
-                הנפקת קוד Nuki קצר ({data.settings.resource_nuki_window_minutes} דק׳) פעילה עבור
-                חלונות איסוף והחזרה (עד 36 שעות לפני המועד). הקוד מבוטל אוטומטית אם נקבע אירוע
-                במועדון.
+              <div className="alert alert-info" style={{ fontSize: 12.5 }}>
+                <KeyRound size={13} style={{ verticalAlign: 'text-bottom', marginLeft: 5 }} />
+                קוד Nuki קצר ({data.settings.resource_nuki_window_minutes} דק׳) מונפק עד 36 ש׳ לפני
+                האיסוף וההחזרה ומבוטל אוטומטית אם נקבע אירוע במועדון.
               </div>
             )}
           </section>
 
-          <section className="card stack-sm">
-            <h2 style={{ margin: 0, fontSize: 17 }}>
-              <CalendarDays size={16} style={{ verticalAlign: 'text-bottom', marginLeft: 6 }} />
-              אירועי מועדון קרובים (לתיאום איסוף/החזרה)
-            </h2>
-            {data.clubroomBusy.length === 0 ? (
-              <div style={{ fontSize: 13.5, color: 'var(--ink-muted)' }}>
-                אין אירועים קרובים במועדון הדיירים.
-              </div>
-            ) : (
-              <div className="stack-xs">
-                {data.clubroomBusy.slice(0, 6).map((ev) => (
+          <details className="card collapsible-card">
+            <summary>
+              <span className="row" style={{ gap: 7 }}>
+                <CalendarDays size={15} color="var(--primary)" />
+                <span>אירועי מועדון קרובים ({data.clubroomBusy.length})</span>
+              </span>
+            </summary>
+            <div className="collapsible-body">
+              {data.clubroomBusy.length === 0 ? (
+                <div style={{ fontSize: 13, color: 'var(--ink-muted)' }}>
+                  אין אירועים קרובים במועדון הדיירים.
+                </div>
+              ) : (
+                data.clubroomBusy.slice(0, 6).map((ev) => (
                   <div key={ev.booking_id} className="card-subtle row-between" style={{ fontSize: 13 }}>
                     <span className="mono ltr" style={{ fontWeight: 600 }}>
                       {ev.date} · {ev.start_time}–{ev.end_time}
                     </span>
                     <span style={{ color: 'var(--ink-muted)' }}>{ev.label}</span>
                   </div>
-                ))}
-              </div>
-            )}
-          </section>
+                ))
+              )}
+            </div>
+          </details>
 
-          <section className="card stack-sm">
-            <h2 style={{ margin: 0, fontSize: 17 }}>
-              <Package size={16} style={{ verticalAlign: 'text-bottom', marginLeft: 6 }} />
-              השאלות פעילות בבניין ({data.activeLoans.length})
-            </h2>
-            {data.activeLoans.length === 0 ? (
-              <div style={{ fontSize: 13.5, color: 'var(--ink-muted)' }}>
-                אין כרגע השאלות פעילות — כל הציוד והמקרר פנויים.
-              </div>
-            ) : (
-              <div className="stack-xs">
-                {data.activeLoans.slice(0, 8).map((loan) => (
+          <details className="card collapsible-card">
+            <summary>
+              <span className="row" style={{ gap: 7 }}>
+                <Package size={15} color="var(--primary)" />
+                <span>השאלות פעילות בבניין ({data.activeLoans.length})</span>
+              </span>
+            </summary>
+            <div className="collapsible-body">
+              {data.activeLoans.length === 0 ? (
+                <div style={{ fontSize: 13, color: 'var(--ink-muted)' }}>
+                  כל הציוד והמקרר פנויים כרגע.
+                </div>
+              ) : (
+                data.activeLoans.slice(0, 8).map((loan) => (
                   <div key={loan.loan_id} className="card-subtle row-between" style={{ fontSize: 13 }}>
                     <div>
                       <strong>
@@ -851,10 +842,10 @@ export default function ResourcesPage() {
                       {loan.pickup_date} {loan.pickup_time} → {loan.return_date} {loan.return_time}
                     </span>
                   </div>
-                ))}
-              </div>
-            )}
-          </section>
+                ))
+              )}
+            </div>
+          </details>
         </div>
       </div>
 

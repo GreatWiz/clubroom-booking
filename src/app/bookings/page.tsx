@@ -138,11 +138,11 @@ export default function MyBookingsPage() {
         </div>
         <div className="row" style={{ gap: 8 }}>
           {settings?.module_resources_enabled !== false && (
-            <Link href="/resources" className="btn btn-secondary">
+            <Link href="/resources" className="btn btn-secondary btn-sm">
               <Package size={15} /> כיסאות ומקרר
             </Link>
           )}
-          <Link href="/clubroom" className="btn btn-primary">
+          <Link href="/clubroom" className="btn btn-primary btn-sm">
             {t('bookings.newBooking')}
           </Link>
         </div>

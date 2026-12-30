@@ -10,6 +10,7 @@ import {
   KeyRound,
   LogIn,
   LogOut,
+  Package,
   ShieldCheck,
   UserPlus,
 } from 'lucide-react';
@@ -83,6 +84,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const isAdmin = auth.resident?.role === 'admin';
   const isWizard = Boolean(pathname?.includes('/wizard'));
   const isClubroomActive = Boolean(pathname?.startsWith('/clubroom'));
+  const isResourcesActive = Boolean(pathname?.startsWith('/resources'));
 
   return (
     <div className="app-shell">
@@ -107,30 +109,33 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
             <nav className="desktop-nav" aria-label={t('nav.hub')}>
               <Link href="/" className={`nav-link ${pathname === '/' ? 'active' : ''}`}>
-                <Home size={16} /> {t('nav.hub')}
+                <Home size={15} /> {t('nav.hub')}
               </Link>
               <Link href="/clubroom" className={`nav-link ${isClubroomActive ? 'active' : ''}`}>
-                <CalendarDays size={16} /> {t('nav.clubroom')}
+                <CalendarDays size={15} /> {t('nav.clubroom')}
+              </Link>
+              <Link href="/resources" className={`nav-link ${isResourcesActive ? 'active' : ''}`}>
+                <Package size={15} /> {t('nav.resources')}
               </Link>
               <Link
                 href="/bookings"
                 className={`nav-link ${pathname?.startsWith('/bookings') ? 'active' : ''}`}
               >
-                <KeyRound size={16} /> {t('nav.bookings')}
+                <KeyRound size={15} /> {t('nav.bookings')}
               </Link>
               {auth.authenticated ? (
                 <Link
                   href="/apartment"
                   className={`nav-link ${pathname?.startsWith('/apartment') ? 'active' : ''}`}
                 >
-                  <Building2 size={16} /> {t('nav.apartment')}
+                  <Building2 size={15} /> {t('nav.apartment')}
                 </Link>
               ) : (
                 <Link
                   href="/register"
                   className={`nav-link ${pathname?.startsWith('/register') ? 'active' : ''}`}
                 >
-                  <UserPlus size={16} /> {t('nav.register')}
+                  <UserPlus size={15} /> {t('nav.register')}
                 </Link>
               )}
               {isAdmin && (
@@ -138,7 +143,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                   href="/admin"
                   className={`nav-link ${pathname?.startsWith('/admin') ? 'active' : ''}`}
                 >
-                  <ShieldCheck size={16} /> {t('nav.admin')}
+                  <ShieldCheck size={15} /> {t('nav.admin')}
                 </Link>
               )}
             </nav>
@@ -149,9 +154,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                   <span>
                     <span className="user-apt">
                       {t('nav.apartmentPrefix')} {auth.resident.apartment}
-                    </span>{' '}
-                    <span style={{ color: 'var(--ink-muted)' }}>
-                      · {auth.resident.full_name.split(' ')[0]}
+                    </span>
+                    <span className="user-name-desktop" style={{ color: 'var(--ink-muted)' }}>
+                      {' '}· {auth.resident.full_name.split(' ')[0]}
                     </span>
                   </span>
                   <button
@@ -185,7 +190,11 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             </Link>
             <Link
               href="/clubroom"
-              className={`bottom-nav-item ${isClubroomActive || pathname?.startsWith('/bookings') ? 'active' : ''}`}
+              className={`bottom-nav-item ${
+                isClubroomActive || isResourcesActive || pathname?.startsWith('/bookings')
+                  ? 'active'
+                  : ''
+              }`}
             >
               <CalendarDays size={20} />
               <span>{t('nav.clubroom')}</span>

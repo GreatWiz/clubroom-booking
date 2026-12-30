@@ -313,10 +313,10 @@ export function AdminRegistrySection({
           <div className="row-between">
             <div>
               <div style={{ fontWeight: 700, fontSize: 16 }}>
-                בקשות רישום ועדכון גישות ממתינות ({pending.length})
+                בקשות ממתינות לאישור ועד הבית ({pending.length})
               </div>
-              <div style={{ fontSize: 13, color: 'var(--ink-muted)' }}>
-                אישור בקשה מפעיל מיד את גישת המועדון, מפצל את הטלפונים לכל שערי PalGate המשויכים לדירה ומוחק אוטומטית את קובץ האסמכתא.
+              <div style={{ fontSize: 12.5, color: 'var(--ink-muted)' }}>
+                אישור מעדכן את המועדון, מעביר לתור השערים ומוחק את האסמכתא אוטומטית.
               </div>
             </div>
           </div>
@@ -379,7 +379,12 @@ export function AdminRegistrySection({
                     <div style={{ fontSize: 13, color: 'var(--ink-muted)' }}>
                       <span className="ltr mono">{req.applicant_email}</span> ·{' '}
                       <span className="ltr mono">{req.applicant_phone}</span>
-                      {req.lease_end && <span> · חוזה עד {req.lease_end}</span>}
+                      {req.lease_end && (
+                        <span>
+                          {' '}
+                          · חוזה עד <span className="ltr mono">{req.lease_end}</span>
+                        </span>
+                      )}
                     </div>
 
                     <div className="row" style={{ gap: 12, fontSize: 13, flexWrap: 'wrap' }}>
@@ -528,10 +533,10 @@ export function AdminRegistrySection({
           <div>
             <div style={{ fontWeight: 700 }}>
               <Car size={16} style={{ verticalAlign: 'middle', marginLeft: 6 }} />
-              סנכרון מול portal.pal-es.com ואינטרקום
+              סנכרון PalGate ואינטרקום
             </div>
             <div style={{ fontSize: 12.5, color: 'var(--ink-muted)' }}>
-              סננו לפי שער ספציפי כדי לייצא Excel/CSV ל-PalGate או לבצע השוואת Drift לאיתור מספרי רפאים.
+              ייצוא CSV לפי שער והשוואת Drift לאיתור מספרי רפאים.
             </div>
           </div>
           <div className="row" style={{ gap: 8 }}>

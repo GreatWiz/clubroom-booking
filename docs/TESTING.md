@@ -55,6 +55,7 @@ npm run test:e2e
 - `e2e/resource-lending.spec.ts` — Building Hub Resources card, `/resources` Chair Lending & Fridge Use with kosher tag + rules confirmation, `/bookings` visibility, Admin `ציוד ומקרר` 1-tap return tracking, and optional Nuki temporary PIN toggle in Settings.
 - `e2e/security.spec.ts` — Security headers, anonymous admin/cron access denied, OTP response leaks no destination, SVG and spoofed-JPEG uploads rejected, admin cookie can't call cron via GET, admin can't change own role, suspending a resident kills their existing session.
 - `e2e/admin-console.spec.ts` — Committee admin login (`admin@oakwood.house`), Nuki lock health bar, uploading a custom Rules PDF & verifying `GET /api/rules-pdf` serves the uploaded bytes, removing & restoring the PDF, live editing a UI string (`home.title`) in the **טקסטים** tab & verifying it updates `/` immediately, resetting texts to default, inspecting the **סטטיסטיקה ובקרה** tab (KPI cards, per-apartment table, 30d/90d/All switcher, Audit Log), and updating/verifying duration & active-order / 2-day window settings.
+- `e2e/responsive-ux.spec.ts` — Cross-device acceptance check across **Computer (`1280×800`)**, **Phone (`390×844`)**, and **Narrow Phone (`360×800`)** viewports over all public, resident, and committee routes: zero horizontal overflow, RTL direction, desktop vs. mobile navigation switching, modal viewport bounds, above-the-fold streamlined Resources form, collapsed secondary panels, and single-row horizontally scrollable Admin tabs on phone.
 
 ---
 

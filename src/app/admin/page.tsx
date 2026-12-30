@@ -115,6 +115,7 @@ export default function AdminDashboardPage() {
   const [pdfVersion, setPdfVersion] = useState(0);
   const [loadedAtMs, setLoadedAtMs] = useState<number>(0);
   const pdfInputRef = useRef<HTMLInputElement | null>(null);
+  const tabRefs = useRef<Partial<Record<AdminTab, HTMLButtonElement | null>>>({});
 
   // Externalized texts editor state
   const [editTexts, setEditTexts] = useState<Record<string, string>>(DEFAULT_TEXTS);
@@ -142,9 +143,7 @@ export default function AdminDashboardPage() {
       setLoadedAtMs(Date.now());
       setEditCheckpoints(json.checkpoints || []);
       setEditSettings(json.settings);
-      if (!selectedBookingId && json.bookings?.[0]) {
-        setSelectedBookingId(json.bookings[0].booking_id);
-      }
+      setSelectedBookingId((prev) => prev || json.bookings?.[0]?.booking_id || '');
       if (textsRes.ok) {
         const tJson = await textsRes.json();
         if (tJson?.texts) setEditTexts(tJson.texts);
@@ -152,7 +151,7 @@ export default function AdminDashboardPage() {
     } catch {
       setError('טעינת מסך ועד הבית נכשלה.');
     }
-  }, [selectedBookingId]);
+  }, []);
 
   useEffect(() => {
     const id = setTimeout(() => {
@@ -167,6 +166,10 @@ export default function AdminDashboardPage() {
     }, 0);
     return () => clearTimeout(id);
   }, [load]);
+
+  useEffect(() => {
+    tabRefs.current[tab]?.scrollIntoView({ inline: 'nearest', block: 'nearest' });
+  }, [tab, data]);
 
   function showToast(msg: string) {
     setToast(msg);
@@ -481,28 +484,32 @@ export default function AdminDashboardPage() {
       {toast && <div className="alert alert-info">{toast}</div>}
 
       {/* Compact Nuki Lock Status Strip */}
-      <div className="card row-between" style={{ padding: '14px 18px' }}>
-        <div className="row" style={{ gap: 10 }}>
+      <div className="card row-between" style={{ padding: '10px 14px', gap: 8 }}>
+        <div className="row" style={{ gap: 8 }}>
           {data.lockHealth.online ? (
-            <Wifi size={18} color="var(--success)" />
+            <Wifi size={16} color="var(--success)" />
           ) : (
-            <WifiOff size={18} color="var(--danger)" />
+            <WifiOff size={16} color="var(--danger)" />
           )}
-          <strong style={{ fontSize: 14.5 }}>{data.lockHealth.name}</strong>
+          <strong style={{ fontSize: 13.5 }}>{data.lockHealth.name}</strong>
+          {!data.lockHealth.online && <span className="badge badge-failed">לא מקוון</span>}
+          {data.settings.nuki_mode === 'keypad_pin' && !data.lockHealth.keypadPaired && (
+            <span className="badge badge-failed">ללא קודן</span>
+          )}
           <span className="badge badge-neutral">{NUKI_MODE_HE[data.settings.nuki_mode]}</span>
-          <span style={{ fontSize: 13, color: 'var(--ink-muted)' }}>
+          <span style={{ fontSize: 12.5, color: 'var(--ink-muted)' }}>
             {data.lockHealth.activeAuthCount} קודים פעילים
           </span>
         </div>
         {data.lockHealth.batteryCharge !== null && (
           <span className={`badge ${data.lockHealth.batteryCritical ? 'badge-failed' : 'badge-ok'}`}>
-            <Battery size={14} /> {data.lockHealth.batteryCharge}%
+            <Battery size={13} /> {data.lockHealth.batteryCharge}%
           </span>
         )}
       </div>
 
       {/* Unified Committee Console Tabs (Club Room + Resources + Building Registry & PalGate) */}
-      <div className="tabs" role="tablist">
+      <div className="tabs" aria-label="לשוניות ניהול">
         {(
           [
             ['overview', t('admin.tabBookings', { count: pendingBookings.length })],
@@ -541,7 +548,11 @@ export default function AdminDashboardPage() {
         ).map(([key, label]) => (
           <button
             key={key}
+            ref={(el) => {
+              tabRefs.current[key] = el;
+            }}
             type="button"
+            aria-current={tab === key ? 'page' : undefined}
             className={`tab-btn ${tab === key ? 'active' : ''}`}
             onClick={() => setTab(key)}
           >

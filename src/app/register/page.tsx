@@ -239,11 +239,11 @@ export default function RegisterPage() {
     <div style={{ maxWidth: 620, margin: '0 auto' }} className="stack-md">
       <div className="card stack-md">
         <div>
-          <h1 className="page-title" style={{ fontSize: 24 }}>
+          <h1 className="page-title" style={{ fontSize: 22 }}>
             הרשמה לפורטל {buildingName}
           </h1>
           <p className="page-subtitle">
-            רישום בעלי דירות, שוכרים ובני בית לקבלת גישה למועדון הדיירים, לאינטרקום ולשערי החניה (PalGate).
+            בקשת גישה למועדון, אינטרקום ושערי חניה (באישור ועד הבית).
           </p>
         </div>
 
@@ -256,7 +256,7 @@ export default function RegisterPage() {
             {step > 2 ? '✓ ' : ''}2. אימות מייל
           </div>
           <div className={`stepper-item ${step === 3 ? 'active' : step > 3 ? 'done' : ''}`}>
-            {step > 3 ? '✓ ' : ''}3. גישות ואישור
+            {step > 3 ? '✓ ' : ''}3. גישות ושליחה
           </div>
         </div>
 
@@ -365,6 +365,7 @@ export default function RegisterPage() {
                   <input
                     id="reg-lease-start"
                     type="date"
+                    dir="ltr"
                     className="input"
                     value={leaseStart}
                     onChange={(e) => setLeaseStart(e.target.value)}
@@ -377,6 +378,7 @@ export default function RegisterPage() {
                   <input
                     id="reg-lease-end"
                     type="date"
+                    dir="ltr"
                     className="input"
                     value={leaseEnd}
                     onChange={(e) => setLeaseEnd(e.target.value)}
