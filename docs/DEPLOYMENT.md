@@ -29,6 +29,9 @@ Copy [`.env.example`](../.env.example) to `.env.local` for local runs. In produc
 | `GOOGLE_DRIVE_PHOTOS_FOLDER_ID` | Yes | Private Drive folder ID for inspection photos, registration proofs & uploaded Rules PDF |
 | `NUKI_API_TOKEN` | Optional | Bearer token from [web.nuki.io](https://web.nuki.io) → Menu → API (omit to run Nuki in dry-run/disabled mode) |
 | `NUKI_SMARTLOCK_ID` | Optional | Numeric lock ID found via `npm run nuki:list` |
+| `PALGATE_PHONE` | Optional | Admin phone digits (`9725...`) from `npm run palgate:link` for disconnected Admin PalGate Sync (phone-only; no paid web portal required) |
+| `PALGATE_SESSION_TOKEN` | Optional | 32-char hex Linked-Device session token from `npm run palgate:link` (must be set together with `PALGATE_PHONE`) |
+| `PALGATE_TOKEN_TYPE` | Optional | Linked-Device token type (`0`=SMS, `1`=Primary, `2`=Secondary/QR; default `2`) |
 | `EMAIL_PROVIDER` | Yes | `resend` (recommended), `smtp` (Gmail App Password / any SMTP), or `console` (dev) |
 | `EMAIL_FROM` | Yes | Sender header, e.g. `"פורטל הבניין <vaad@yourbuilding.com>"` |
 | `RESEND_API_KEY` | If `resend` | API key from [resend.com](https://resend.com) (3,000 emails/mo free) |
@@ -114,6 +117,23 @@ npx serve out
    - `app_invite` — time-limited Nuki App invite (auto-scheduled 24–36h before booking start).
    - `disabled` — disables smart lock API calls *(automatically set by `npm run setup` when Nuki is skipped so simulator PINs are never emailed)*.
 
+### Step 2.5: PalGate Disconnected Admin Sync (Optional, App-Only — No Paid Portal Required)
+Resident requests and committee approvals **only update Google Sheets** — there is zero live call to PalGate during normal portal use. When a committee admin wants to push approved phone changes to your PalGate parking controllers, they open **Admin → תור PalGate ואינטרקום** and run a 2-phase **Preview → Confirm → Apply** sync.
+
+1. Run the one-time Linked-Device pairing CLI locally:
+   ```bash
+   npm run palgate:link
+   ```
+2. On a committee admin's phone, open the **PalGate App → Menu → Linked Devices → Link a Device** and scan the QR code printed in your terminal.
+   - Pairing creates a secondary linked device (`PALGATE_TOKEN_TYPE=2`) and **does not log out** the admin's phone app.
+   - The CLI writes `PALGATE_PHONE`, `PALGATE_SESSION_TOKEN`, and `PALGATE_TOKEN_TYPE` atomically to gitignored `.env.local` (`chmod 0600`) without printing the raw token to stdout, and lists your discovered controller IDs.
+3. Copy `PALGATE_PHONE`, `PALGATE_SESSION_TOKEN`, and `PALGATE_TOKEN_TYPE` into Vercel Environment Variables (and redeploy).
+4. In `/admin?tab=provisioning`, click **שיוך בקרים** to map each building parking gate (`GATE-MAIN`, `GATE-L1`, etc.) to its PalGate controller ID and relay (`1` or `2`).
+5. **Security & Incident Revocation Runbook:**
+   - The portal never implements remote gate-opening (`openGate`) — it only reads devices/users and adds, updates, or deletes approved phone entries.
+   - Admin numbers (`PALGATE_PHONE` and any PalGate user with `admin: true`) are hard-shielded from deletion/demotion, and unrecognized controller numbers ("ghosts") are shown read-only unless explicitly queued by an admin.
+   - **Emergency revoke (< 10 seconds):** Open the PalGate mobile app → **Linked Devices** → remove the linked device, then clear `PALGATE_SESSION_TOKEN` in Vercel. If the session ever expires (`401`/`403`), re-run `npm run palgate:link` and update the env var.
+
 ### Step 3: Email Delivery Setup
 - **Resend (Recommended, 3,000 emails/mo free):** Verify a sender domain at [resend.com](https://resend.com), then set `EMAIL_PROVIDER=resend`, `RESEND_API_KEY`, and `EMAIL_FROM`.
 - **Gmail SMTP (\$0):** Enable 2FA on a building Gmail account, create a 16-char **App Password**, and set `EMAIL_PROVIDER=smtp`, `SMTP_HOST=smtp.gmail.com`, `SMTP_PORT=465`, `SMTP_SECURE=true`, `SMTP_USER`, `SMTP_PASS`, `EMAIL_FROM`.
@@ -180,7 +200,7 @@ npm run sheet:archive -- --year 2026 --apply --prune-credentials
 When building committee members rotate:
 1. Keep the **Google Sheet, Private Drive folder, and Google Cloud project** under a shared building Gmail (not a personal member's email).
 2. Add the incoming committee member(s) as `role = admin` in `/admin` (or via `npm run setup -- --append-admin`) and verify they can sign in **before** downgrading outgoing members (always keep at least 2 active admins).
-3. Transfer access to the shared building Gmail (rotate its password + recovery phone), Vercel team/project, GitHub repository, Upstash dashboard, Nuki Web, and PalGate portal.
+3. Transfer access to the shared building Gmail (rotate its password + recovery phone), Vercel team/project, GitHub repository, Upstash dashboard, and Nuki Web; unlink the outgoing member's PalGate Linked Device and re-pair the incoming committee admin's PalGate app via `npm run palgate:link`.
 4. Never commit `.env.local`, Service Account JSON keys, or `.archives/` backups to Git.
 
 ---

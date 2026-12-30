@@ -299,6 +299,9 @@ export const LIMITS = {
   loanMutateAptDay: { limit: 8, windowMs: DAY },
   /** Anonymous rules-PDF downloads per IP. */
   rulesPdfIpMinute: { limit: 30, windowMs: MINUTE },
+  /** PalGate Linked-Device admin preview & sync throttling (protects upstream session). */
+  palgatePreviewMinute: { limit: 6, windowMs: MINUTE },
+  palgateSyncHour: { limit: 10, windowMs: HOUR },
 } as const satisfies Record<string, LimitRule | number>;
 
 export interface LimitResult {

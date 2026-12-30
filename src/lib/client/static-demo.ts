@@ -35,6 +35,11 @@ import {
   parsePalGateExportText,
 } from '@/lib/access/palgate';
 import {
+  computePalGateSyncPlan,
+  type PalGateDeviceSummary,
+  type PalGateRemoteUser,
+} from '@/lib/access/palgate-sync';
+import {
   countUniqueQuotaUsage,
   getApartmentQuotaLimit,
   resolveGatesForApartment,
@@ -56,9 +61,96 @@ interface StaticDemoDb {
   apartments?: Apartment[];
   accessCredentials?: AccessCredential[];
   registrationRequests?: RegistrationRequest[];
+  palgateDevices?: PalGateDeviceSummary[];
+  palgateUsersByDevice?: Record<string, PalGateRemoteUser[]>;
 }
 
-const STORAGE_KEY = 'clubroom_static_demo_he_v8';
+const STORAGE_KEY = 'clubroom_static_demo_he_v9';
+
+function buildDefaultStaticPalGateState(): {
+  devices: PalGateDeviceSummary[];
+  usersByDevice: Record<string, PalGateRemoteUser[]>;
+} {
+  return {
+    devices: [
+      {
+        deviceId: 'PAL-DEMO-CTRL-1',
+        name: 'בקר חניה ראשי + מפלס -1',
+        outputs: [
+          { relay: '1', name: 'שער חניה ראשי' },
+          { relay: '2', name: 'שער חניה מפלס -1' },
+        ],
+        isAdmin: true,
+      },
+      {
+        deviceId: 'PAL-DEMO-CTRL-2',
+        name: 'בקר חניה מפלס -2',
+        outputs: [{ relay: '1', name: 'שער חניה מפלס -2' }],
+        isAdmin: true,
+      },
+    ],
+    usersByDevice: {
+      'PAL-DEMO-CTRL-1': [
+        {
+          id: '972501111111',
+          firstname: 'דירה 1א',
+          lastname: 'מאיה לוי (ועד)',
+          admin: true,
+          output1: true,
+          output2: true,
+          dialToOpen: true,
+        },
+        {
+          id: '972502222222',
+          firstname: 'דירה 4ב',
+          lastname: 'דנה כהן',
+          admin: false,
+          output1: true,
+          output2: true,
+          dialToOpen: true,
+        },
+        {
+          id: '972508889999',
+          firstname: 'שוכר לשעבר',
+          lastname: '(מספר רפאים)',
+          admin: false,
+          output1: true,
+          output2: true,
+          dialToOpen: true,
+        },
+      ],
+      'PAL-DEMO-CTRL-2': [
+        {
+          id: '972501111111',
+          firstname: 'דירה 1א',
+          lastname: 'מאיה לוי (ועד)',
+          admin: true,
+          output1: true,
+          output2: false,
+          dialToOpen: true,
+        },
+        {
+          id: '972503333333',
+          firstname: 'דירה 7ג',
+          lastname: 'עומר שפירא',
+          admin: false,
+          output1: true,
+          output2: false,
+          dialToOpen: true,
+        },
+        {
+          id: '972526665544',
+          firstname: 'דירה 7ג',
+          lastname: 'גיא מזרחי (שוכר קודם)',
+          admin: false,
+          output1: true,
+          output2: false,
+          dialToOpen: true,
+        },
+      ],
+    },
+  };
+}
 
 function buildSeedDb(): StaticDemoDb {
   const today = new Date();
@@ -71,12 +163,25 @@ function buildSeedDb(): StaticDemoDb {
   const fiveDaysAgoDate = fmt(fiveDaysAgo);
   const nowIso = today.toISOString();
 
+  const demoGates = JSON.parse(DEFAULT_SETTINGS.access_gates_json).map(
+    (g: { gate_id: string; palgate_device_id?: string; relay?: string }) => {
+      if (g.gate_id === 'GATE-MAIN') return { ...g, palgate_device_id: 'PAL-DEMO-CTRL-1', relay: '1' };
+      if (g.gate_id === 'GATE-L1') return { ...g, palgate_device_id: 'PAL-DEMO-CTRL-1', relay: '2' };
+      if (g.gate_id === 'GATE-L2') return { ...g, palgate_device_id: 'PAL-DEMO-CTRL-2', relay: '1' };
+      return g;
+    }
+  );
+  const pg = buildDefaultStaticPalGateState();
+
   return {
     settings: {
       ...DEFAULT_SETTINGS,
+      access_gates_json: JSON.stringify(demoGates),
       hub_announcement_text:
         'מעדכנים את רשימת הטלפונים בשערי החניה (PalGate) — נא לוודא שפרטי הדירה מעודכנים תחת ״הדירה שלי״.',
     },
+    palgateDevices: pg.devices,
+    palgateUsersByDevice: pg.usersByDevice,
     residents: [
       {
         resident_id: 'RES-ADMIN',
@@ -533,6 +638,11 @@ function loadDb(): StaticDemoDb {
     parsed.settings = { ...DEFAULT_SETTINGS, ...(parsed.settings ?? {}) };
     if (!Array.isArray(parsed.resourceLoans)) {
       parsed.resourceLoans = [];
+    }
+    if (!Array.isArray(parsed.palgateDevices) || !parsed.palgateUsersByDevice) {
+      const pg = buildDefaultStaticPalGateState();
+      parsed.palgateDevices = pg.devices;
+      parsed.palgateUsersByDevice = pg.usersByDevice;
     }
     return parsed;
   } catch {
@@ -1782,14 +1892,27 @@ export async function handleStaticDemoApi(path: string, init?: RequestInit): Pro
       label?: string;
     };
     if (body.action === 'queue_ghost') {
+      const normalized = normalizeIsraeliPhone(body.phone || '') || String(body.phone || '');
+      if (normalized === '+972501111111') {
+        return jsonResponse(
+          { error: 'לא ניתן להוסיף לתור ההסרה את מספר הטלפון של מכשיר הניהול המקושר ל-PalGate.' },
+          400
+        );
+      }
+      const gateId = body.gateId || 'GATE-MAIN';
+      db.accessCredentials = db.accessCredentials ?? [];
+      const dup = db.accessCredentials.find(
+        (c) => c.gate_id === gateId && c.value === normalized && c.status === 'pending_revocation'
+      );
+      if (dup) return jsonResponse({ ok: true, credential: dup, duplicate: true }, 200);
       const cred: AccessCredential = {
         credential_id: `ACC-GHOST-${Date.now().toString(36)}`,
         apartment: 'לא משויך',
         resident_id: '',
         system: 'parking',
-        gate_id: body.gateId || 'GATE-MAIN',
+        gate_id: gateId,
         credential_type: 'gate_phone',
-        value: normalizeIsraeliPhone(body.phone || '') || String(body.phone || ''),
+        value: normalized,
         label: body.label || 'מספר רפאים',
         parking_spot: '',
         status: 'pending_revocation',
@@ -1800,7 +1923,6 @@ export async function handleStaticDemoApi(path: string, init?: RequestInit): Pro
         revoked_at: '',
         notes: 'זוהה בהשוואת Drift',
       };
-      db.accessCredentials = db.accessCredentials ?? [];
       db.accessCredentials.push(cred);
       saveDb(db);
       return jsonResponse({ ok: true, credential: cred }, 201);
@@ -1812,6 +1934,175 @@ export async function handleStaticDemoApi(path: string, init?: RequestInit): Pro
       credentials: db.accessCredentials ?? [],
     });
     return jsonResponse({ ok: true, parsedRowCount: rows.length, report });
+  }
+
+  if (pathname === '/api/admin/registry' && method === 'PATCH') {
+    if (!current || current.role !== 'admin') return jsonResponse({ error: 'Forbidden' }, 403);
+    const body = JSON.parse(String(init?.body || '{}')) as {
+      type?: string;
+      gates?: unknown[];
+    };
+    if (body.type === 'gates' && Array.isArray(body.gates)) {
+      db.settings.access_gates_json = JSON.stringify(body.gates);
+      saveDb(db);
+      return jsonResponse({ ok: true, gates: body.gates });
+    }
+    return jsonResponse({ error: 'Unsupported patch type' }, 400);
+  }
+
+  if (pathname === '/api/admin/palgate/sync' && method === 'GET') {
+    if (!current || current.role !== 'admin') return jsonResponse({ error: 'Forbidden' }, 403);
+    const gateId = url.searchParams.get('gateId') || 'all';
+    const pg = buildDefaultStaticPalGateState();
+    const devices = db.palgateDevices ?? pg.devices;
+    const usersByDevice = db.palgateUsersByDevice ?? pg.usersByDevice;
+    const remoteByDevice: Record<string, { users: PalGateRemoteUser[] }> = {};
+    for (const d of devices) {
+      remoteByDevice[d.deviceId] = { users: usersByDevice[d.deviceId] ?? [] };
+    }
+    const plan = computePalGateSyncPlan({
+      gates: parseAccessGates(db.settings.access_gates_json),
+      credentials: db.accessCredentials ?? [],
+      remoteByDevice,
+      linkedAdminPhone: '972501111111',
+      gateFilterId: gateId,
+    });
+    const planToken = `static-demo:${gateId}:${plan.canonicalPayload.length}:${Date.now()}`;
+    const lastSyncLog = [...(db.auditLogs ?? [])]
+      .reverse()
+      .find((a) => a.action === 'PALGATE_SYNC_COMPLETED');
+    return jsonResponse({
+      configured: true,
+      mode: 'demo',
+      linkedPhoneMasked: '***1111',
+      devices,
+      plan,
+      planToken,
+      planSha256: 'static-demo',
+      lastSyncAt: lastSyncLog?.timestamp ?? null,
+    });
+  }
+
+  if (pathname === '/api/admin/palgate/sync' && method === 'POST') {
+    if (!current || current.role !== 'admin') return jsonResponse({ error: 'Forbidden' }, 403);
+    const body = JSON.parse(String(init?.body || '{}')) as {
+      planToken?: string;
+      gateId?: string;
+    };
+    if (!body.planToken) {
+      return jsonResponse({ ok: false, error: 'יש להריץ תצוגה מקדימה לפני סנכרון.' }, 400);
+    }
+    const gateId = body.gateId || 'all';
+    const pg = buildDefaultStaticPalGateState();
+    const devices = db.palgateDevices ?? pg.devices;
+    const usersByDevice = db.palgateUsersByDevice ?? { ...pg.usersByDevice };
+    const remoteByDevice: Record<string, { users: PalGateRemoteUser[] }> = {};
+    for (const d of devices) {
+      remoteByDevice[d.deviceId] = { users: usersByDevice[d.deviceId] ?? [] };
+    }
+    const plan = computePalGateSyncPlan({
+      gates: parseAccessGates(db.settings.access_gates_json),
+      credentials: db.accessCredentials ?? [],
+      remoteByDevice,
+      linkedAdminPhone: '972501111111',
+      gateFilterId: gateId,
+    });
+
+    const nowIso = new Date().toISOString();
+    let added = 0;
+    let updated = 0;
+    let removed = 0;
+    let reconciled = 0;
+    const results: Array<{
+      opKey: string;
+      kind: string;
+      physicalDeviceId: string;
+      phoneE164: string;
+      apartment: string;
+      ok: boolean;
+    }> = [];
+
+    for (const op of plan.operations) {
+      const list = [...(usersByDevice[op.physicalDeviceId] ?? [])];
+      if (op.kind === 'add') {
+        list.push({
+          id: op.remoteUserId,
+          firstname: op.firstname,
+          lastname: op.lastname,
+          admin: false,
+          output1: op.desiredOutput1,
+          output2: op.desiredOutput2,
+          dialToOpen: true,
+        });
+        usersByDevice[op.physicalDeviceId] = list;
+        added++;
+      } else if (op.kind === 'update') {
+        const idx = list.findIndex((u) => u.id === op.remoteUserId);
+        if (idx >= 0) {
+          list[idx] = {
+            ...list[idx],
+            firstname: op.firstname,
+            lastname: op.lastname,
+            output1: op.desiredOutput1,
+            output2: op.desiredOutput2,
+          };
+          usersByDevice[op.physicalDeviceId] = list;
+        }
+        updated++;
+      } else if (op.kind === 'remove') {
+        usersByDevice[op.physicalDeviceId] = list.filter((u) => u.id !== op.remoteUserId);
+        removed++;
+      } else {
+        reconciled++;
+      }
+
+      for (const cid of op.activateCredentialIds) {
+        const c = (db.accessCredentials ?? []).find((x) => x.credential_id === cid);
+        if (c) {
+          c.status = 'active';
+          c.external_ref = `palgate:${op.physicalDeviceId}:${op.remoteUserId}`;
+          c.provisioned_at = nowIso;
+          c.provisioned_by = current.resident_id;
+        }
+      }
+      for (const cid of op.revokeCredentialIds) {
+        const c = (db.accessCredentials ?? []).find((x) => x.credential_id === cid);
+        if (c) {
+          c.status = 'revoked';
+          c.revoked_at = nowIso;
+        }
+      }
+      results.push({
+        opKey: op.opKey,
+        kind: op.kind,
+        physicalDeviceId: op.physicalDeviceId,
+        phoneE164: op.phoneE164,
+        apartment: op.apartment,
+        ok: true,
+      });
+    }
+
+    db.palgateUsersByDevice = usersByDevice;
+    db.auditLogs = db.auditLogs ?? [];
+    db.auditLogs.push({
+      timestamp: nowIso,
+      actor_id: current.resident_id,
+      action: 'PALGATE_SYNC_COMPLETED',
+      booking_id: gateId === 'all' ? 'PALGATE-SYNC' : gateId,
+      status: 'ok',
+      details: `mode=demo added=${added} updated=${updated} removed=${removed} reconciled=${reconciled} failed=0`,
+    });
+    saveDb(db);
+
+    return jsonResponse({
+      ok: true,
+      statusCode: 200,
+      mode: 'demo',
+      counts: { added, updated, removed, reconciled, failed: 0, remaining: 0 },
+      results,
+      partial: false,
+      durationMs: 12,
+    });
   }
 
   if (pathname === '/api/admin/apartments/import' && method === 'POST') {

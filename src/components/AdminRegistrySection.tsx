@@ -10,12 +10,19 @@ import {
   Eye,
   LogOut,
   Plus,
+  RefreshCw,
   Search,
+  Shield,
+  Sliders,
   Upload,
   X,
 } from 'lucide-react';
 import { apiFetch, assetUrl } from '@/lib/client/api';
 import { formatPalGatePhone, type PalGateDriftReport } from '@/lib/access/palgate';
+import type {
+  PalGateDeviceSummary,
+  PalGateSyncPlan,
+} from '@/lib/access/palgate-sync';
 import {
   APARTMENT_OCCUPANCY_HE,
   OCCUPANCY_ROLE_HE,
@@ -40,6 +47,38 @@ interface RegistryAdminData {
   credentials: AccessCredential[];
 }
 
+interface PalGateSyncPreviewState {
+  configured: boolean;
+  mode: 'live' | 'demo' | 'unconfigured';
+  linkedPhoneMasked: string | null;
+  devices: PalGateDeviceSummary[];
+  plan: PalGateSyncPlan | null;
+  planToken: string | null;
+  authError?: string;
+  lastSyncAt?: string | null;
+}
+
+interface PalGateSyncApplyState {
+  ok: boolean;
+  error?: string;
+  counts?: {
+    added: number;
+    updated: number;
+    removed: number;
+    reconciled: number;
+    failed: number;
+    remaining: number;
+  };
+  results?: Array<{
+    opKey: string;
+    kind: string;
+    phoneE164: string;
+    apartment: string;
+    ok: boolean;
+    error?: string;
+  }>;
+}
+
 export function AdminRegistrySection({
   subTab,
   onToast,
@@ -60,6 +99,13 @@ export function AdminRegistrySection({
   const [driftGateId, setDriftGateId] = useState<string>('');
   const [driftCsv, setDriftCsv] = useState('');
   const [driftReport, setDriftReport] = useState<PalGateDriftReport | null>(null);
+
+  // Disconnected PalGate Linked-Device Sync (explicit Preview -> Confirm -> Apply)
+  const [syncLoading, setSyncLoading] = useState(false);
+  const [syncPreview, setSyncPreview] = useState<PalGateSyncPreviewState | null>(null);
+  const [syncApplyResult, setSyncApplyResult] = useState<PalGateSyncApplyState | null>(null);
+  const [gateMappingOpen, setGateMappingOpen] = useState(false);
+  const [gateDrafts, setGateDrafts] = useState<AccessGate[]>([]);
 
   // Proof preview modal state
   const [proofRequestId, setProofRequestId] = useState<string | null>(null);
@@ -186,9 +232,12 @@ export function AdminRegistrySection({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ action: 'queue_ghost', gateId, phone, label }),
       });
+      const json = await res.json().catch(() => ({}));
       if (res.ok) {
         onToast(`מספר הרפאים ${phone} נוסף לתור ההסרה!`);
         await load();
+      } else {
+        onToast(json.error || 'הוספת מספר הרפאים לתור ההסרה נכשלה.');
       }
     } finally {
       setBusy(false);
@@ -278,7 +327,93 @@ export function AdminRegistrySection({
     a.download = `palgate-${isParkingFilter ? gateFilter : 'all-gates'}.csv`;
     a.click();
     URL.revokeObjectURL(url);
-    onToast('הורד קובץ CSV מוכן לייבוא ב-portal.pal-es.com.');
+    onToast('הורד קובץ CSV מוכן לייבוא.');
+  }
+
+  async function handlePreviewPalGateSync(filterOverride?: string) {
+    const targetFilter = filterOverride ?? gateFilter;
+    const effectiveGate =
+      targetFilter !== 'all' && gateById.get(targetFilter)?.system === 'parking'
+        ? targetFilter
+        : 'all';
+    setSyncLoading(true);
+    setSyncApplyResult(null);
+    try {
+      const res = await apiFetch(
+        `/api/admin/palgate/sync?gateId=${encodeURIComponent(effectiveGate)}`,
+        { cache: 'no-store' }
+      );
+      const json = await res.json();
+      if (!res.ok) {
+        onToast(json.error || 'טעינת תצוגה מקדימה מול PalGate נכשלה.');
+        return;
+      }
+      setSyncPreview(json as PalGateSyncPreviewState);
+      if (data?.gates) setGateDrafts(data.gates);
+    } catch {
+      onToast('שגיאת תקשורת מול PalGate.');
+    } finally {
+      setSyncLoading(false);
+    }
+  }
+
+  async function handleApplyPalGateSync() {
+    if (!syncPreview?.planToken) return;
+    const effectiveGate =
+      gateFilter !== 'all' && gateById.get(gateFilter)?.system === 'parking' ? gateFilter : 'all';
+    setBusy(true);
+    try {
+      const res = await apiFetch('/api/admin/palgate/sync', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ planToken: syncPreview.planToken, gateId: effectiveGate }),
+      });
+      const json = (await res.json()) as PalGateSyncApplyState;
+      setSyncApplyResult(json);
+      if (!res.ok) {
+        onToast(json.error || 'סנכרון PalGate נכשל.');
+      } else if (json.counts) {
+        const c = json.counts;
+        onToast(
+          `סנכרון PalGate הושלם: ${c.added} נוספו, ${c.updated} עודכנו, ${c.removed} הוסרו${
+            c.reconciled > 0 ? `, ${c.reconciled} סונכרנו בגיליון` : ''
+          }${c.failed > 0 ? ` (${c.failed} נכשלו)` : ''}.`
+        );
+      }
+      setSyncPreview(null);
+      await load();
+      onChanged?.();
+    } catch {
+      onToast('שגיאת תקשורת בביצוע סנכרון PalGate.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleSaveGateMappings(e: React.FormEvent) {
+    e.preventDefault();
+    if (gateDrafts.length === 0) return;
+    setBusy(true);
+    try {
+      const res = await apiFetch('/api/admin/registry', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ type: 'gates', gates: gateDrafts }),
+      });
+      const json = await res.json();
+      if (!res.ok) {
+        onToast(json.error || 'שמירת שיוך השערים נכשלה.');
+        return;
+      }
+      onToast('שיוך בקרי PalGate לשערים נשמר בהצלחה.');
+      setGateMappingOpen(false);
+      await load();
+      if (syncPreview) {
+        await handlePreviewPalGateSync();
+      }
+    } finally {
+      setBusy(false);
+    }
   }
 
   if (loading) {
@@ -507,7 +642,11 @@ export function AdminRegistrySection({
           <button
             type="button"
             className={`filter-pill ${gateFilter === 'all' ? 'active' : ''}`}
-            onClick={() => setGateFilter('all')}
+            onClick={() => {
+              setGateFilter('all');
+              setSyncPreview(null);
+              setSyncApplyResult(null);
+            }}
           >
             הכל ({queueItems.length})
           </button>
@@ -520,7 +659,11 @@ export function AdminRegistrySection({
                   key={gate.gate_id}
                   type="button"
                   className={`filter-pill ${gateFilter === gate.gate_id ? 'active' : ''}`}
-                  onClick={() => setGateFilter(gate.gate_id)}
+                  onClick={() => {
+                    setGateFilter(gate.gate_id);
+                    setSyncPreview(null);
+                    setSyncApplyResult(null);
+                  }}
                 >
                   {gate.name} ({cnt})
                 </button>
@@ -528,32 +671,419 @@ export function AdminRegistrySection({
             })}
         </div>
 
-        {/* PalGate Toolbar */}
-        <div className="card row-between" style={{ gap: 10 }}>
-          <div>
-            <div style={{ fontWeight: 700 }}>
-              <Car size={16} style={{ verticalAlign: 'middle', marginLeft: 6 }} />
-              סנכרון PalGate ואינטרקום
+        {/* Disconnected Admin-Triggered PalGate Sync Panel */}
+        <div className="card stack-md">
+          <div className="row-between" style={{ gap: 10 }}>
+            <div>
+              <div className="row" style={{ gap: 8 }}>
+                <span style={{ fontWeight: 700 }}>
+                  <Car size={16} style={{ verticalAlign: 'middle', marginLeft: 6 }} />
+                  סנכרון PalGate ואינטרקום
+                </span>
+                {syncPreview && (
+                  <span
+                    className={`badge ${
+                      syncPreview.authError
+                        ? 'badge-danger'
+                        : syncPreview.mode === 'live'
+                          ? 'badge-success'
+                          : syncPreview.mode === 'demo'
+                            ? 'badge-accent'
+                            : 'badge-neutral'
+                    }`}
+                  >
+                    {syncPreview.authError ? (
+                      'חיבור פג תוקף'
+                    ) : syncPreview.mode === 'live' ? (
+                      <>
+                        מחובר · <span className="ltr">{syncPreview.linkedPhoneMasked ?? ''}</span>
+                      </>
+                    ) : syncPreview.mode === 'demo' ? (
+                      'מצב הדגמה (סימולטור)'
+                    ) : (
+                      'לא מקושר'
+                    )}
+                  </span>
+                )}
+              </div>
+              <div style={{ fontSize: 12.5, color: 'var(--ink-muted)', marginTop: 2 }}>
+                אישורי דיירים נשמרים בגיליון בלבד. סנכרון מול בקרי PalGate מתבצע רק בלחיצה יזומה כאן.
+                {syncPreview?.lastSyncAt && (
+                  <>
+                    {' '}
+                    · סנכרון אחרון:{' '}
+                    <span className="ltr">
+                      {new Date(syncPreview.lastSyncAt).toLocaleString('he-IL', {
+                        dateStyle: 'short',
+                        timeStyle: 'short',
+                      })}
+                    </span>
+                  </>
+                )}
+              </div>
             </div>
-            <div style={{ fontSize: 12.5, color: 'var(--ink-muted)' }}>
-              ייצוא CSV לפי שער והשוואת Drift לאיתור מספרי רפאים.
+            <div className="row" style={{ gap: 8 }}>
+              <button
+                id="palgate-preview-btn"
+                type="button"
+                className="btn btn-primary btn-sm"
+                disabled={syncLoading || busy}
+                onClick={() => void handlePreviewPalGateSync()}
+              >
+                <RefreshCw size={14} />{' '}
+                {syncLoading ? 'בודק מול PalGate...' : 'תצוגה מקדימה לסנכרון PalGate'}
+              </button>
+              <button
+                id="palgate-mapping-btn"
+                type="button"
+                className="btn btn-secondary btn-sm"
+                onClick={() => {
+                  const willOpen = !gateMappingOpen;
+                  if (willOpen && data?.gates) setGateDrafts(data.gates);
+                  setGateMappingOpen(willOpen);
+                  if (willOpen && !syncPreview && !syncLoading) {
+                    void handlePreviewPalGateSync();
+                  }
+                }}
+              >
+                <Sliders size={14} /> שיוך בקרים
+              </button>
             </div>
           </div>
-          <div className="row" style={{ gap: 8 }}>
-            <button type="button" className="btn btn-primary btn-sm" onClick={() => void handleExportPalGateCsv()}>
-              <Download size={14} /> ייצוא CSV ל-PalGate
-            </button>
-            <button
-              type="button"
-              className="btn btn-accent btn-sm"
-              onClick={() => setDriftOpen((v) => !v)}
+
+          {syncApplyResult && (
+            <div
+              className={`alert ${syncApplyResult.ok ? 'alert-success' : 'alert-warn'} stack-xs`}
+              id="palgate-sync-result"
             >
-              <Search size={14} /> השוואת Drift מול PalGate
-            </button>
-          </div>
+              {syncApplyResult.error && <div>{syncApplyResult.error}</div>}
+              {syncApplyResult.counts && (
+                <div>
+                  <strong>{syncApplyResult.ok ? 'הסנכרון הושלם:' : 'תוצאות הסנכרון:'}</strong>{' '}
+                  {syncApplyResult.counts.added} נוספו · {syncApplyResult.counts.updated} עודכנו ·{' '}
+                  {syncApplyResult.counts.removed} הוסרו
+                  {syncApplyResult.counts.reconciled > 0
+                    ? ` · ${syncApplyResult.counts.reconciled} סונכרנו בגיליון`
+                    : ''}
+                  {syncApplyResult.counts.failed > 0
+                    ? ` · ${syncApplyResult.counts.failed} נכשלו`
+                    : ''}
+                  {syncApplyResult.counts.remaining > 0
+                    ? ` · נותרו ${syncApplyResult.counts.remaining} (הריצו תצוגה מקדימה לסבב נוסף)`
+                    : ''}
+                </div>
+              )}
+              {syncApplyResult.results && syncApplyResult.results.some((r) => !r.ok) && (
+                <ul style={{ margin: '4px 0 0', paddingInlineStart: 18, fontSize: 12.5 }}>
+                  {syncApplyResult.results
+                    .filter((r) => !r.ok)
+                    .map((r) => (
+                      <li key={r.opKey}>
+                        דירה {r.apartment} ·{' '}
+                        <span className="mono ltr">{formatPalGatePhone(r.phoneE164)}</span>:{' '}
+                        {r.error || 'נכשל'}
+                      </li>
+                    ))}
+                </ul>
+              )}
+            </div>
+          )}
+
+          {syncPreview && !syncPreview.configured && (
+            <div className="alert alert-info" style={{ fontSize: 13 }}>
+              חיבור Linked Device ל-PalGate עדיין לא מוגדר בשרת. להפעלה הריצו פעם אחת{' '}
+              <code className="ltr">npm run palgate:link</code> (אינו מנתק את אפליקציית הטלפון) והגדירו{' '}
+              <code className="ltr">PALGATE_PHONE</code> +{' '}
+              <code className="ltr">PALGATE_SESSION_TOKEN</code>. בינתיים ניתן להמשיך בתור הידני או בכלי ה-CSV למטה.
+            </div>
+          )}
+
+          {syncPreview?.authError && (
+            <div className="alert alert-error" style={{ fontSize: 13 }}>
+              {syncPreview.authError}
+            </div>
+          )}
+
+          {/* Gate-to-PalGate Controller Mapping Editor */}
+          {gateMappingOpen && (
+            <form
+              onSubmit={handleSaveGateMappings}
+              className="card-subtle stack-sm"
+              style={{ borderColor: 'var(--primary)' }}
+            >
+              <div className="row-between">
+                <strong style={{ fontSize: 14 }}>שיוך שערי חניה לבקרי PalGate (יציאה 1 / 2)</strong>
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-sm"
+                  onClick={() => setGateMappingOpen(false)}
+                >
+                  <X size={15} />
+                </button>
+              </div>
+              {gateDrafts
+                .filter((g) => g.system === 'parking' && g.active)
+                .map((gate) => {
+                  const devices = syncPreview?.devices ?? [];
+                  return (
+                    <div key={gate.gate_id} className="grid-2" style={{ gap: 8, alignItems: 'end' }}>
+                      <div className="field">
+                        <label className="label">{gate.name} — בקר PalGate</label>
+                        {devices.length > 0 ? (
+                          <select
+                            className="select"
+                            value={gate.palgate_device_id || ''}
+                            onChange={(e) =>
+                              setGateDrafts((prev) =>
+                                prev.map((x) =>
+                                  x.gate_id === gate.gate_id
+                                    ? { ...x, palgate_device_id: e.target.value }
+                                    : x
+                                )
+                              )
+                            }
+                          >
+                            <option value="">לא משויך (תור ידני בלבד)</option>
+                            {devices.map((d) => (
+                              <option key={d.deviceId} value={d.deviceId}>
+                                {d.name} ({d.deviceId}){d.isAdmin ? '' : ' — ללא הרשאת מנהל'}
+                              </option>
+                            ))}
+                          </select>
+                        ) : (
+                          <input
+                            type="text"
+                            dir="ltr"
+                            className="input"
+                            placeholder="4G123456789"
+                            value={gate.palgate_device_id || ''}
+                            onChange={(e) =>
+                              setGateDrafts((prev) =>
+                                prev.map((x) =>
+                                  x.gate_id === gate.gate_id
+                                    ? { ...x, palgate_device_id: e.target.value }
+                                    : x
+                                )
+                              )
+                            }
+                          />
+                        )}
+                      </div>
+                      <div className="field">
+                        <label className="label">יציאה בבקר (Relay)</label>
+                        <select
+                          className="select"
+                          value={gate.relay || '1'}
+                          onChange={(e) =>
+                            setGateDrafts((prev) =>
+                              prev.map((x) =>
+                                x.gate_id === gate.gate_id ? { ...x, relay: e.target.value } : x
+                              )
+                            )
+                          }
+                        >
+                          <option value="1">יציאה 1 (Output 1)</option>
+                          <option value="2">יציאה 2 (Output 2)</option>
+                        </select>
+                      </div>
+                    </div>
+                  );
+                })}
+              <div className="row" style={{ gap: 8 }}>
+                <button type="submit" className="btn btn-primary btn-sm" disabled={busy}>
+                  שמור שיוך בקרים
+                </button>
+              </div>
+            </form>
+          )}
+
+          {/* 2-Phase Sync Preview Results */}
+          {syncPreview?.plan && (
+            <div className="stack-sm" id="palgate-preview-panel">
+              <div className="status-strip">
+                <span className="status-pill">
+                  להוספה: <strong>{syncPreview.plan.counts.add}</strong>
+                </span>
+                <span className="status-pill">
+                  לעדכון: <strong>{syncPreview.plan.counts.update}</strong>
+                </span>
+                <span className="status-pill">
+                  להסרה: <strong>{syncPreview.plan.counts.remove}</strong>
+                </span>
+                {syncPreview.plan.counts.reconcileSheetOnly > 0 && (
+                  <span className="status-pill">
+                    גיליון בלבד: <strong>{syncPreview.plan.counts.reconcileSheetOnly}</strong>
+                  </span>
+                )}
+                <span className="status-pill">
+                  רפאים (ללא מחיקה): <strong>{syncPreview.plan.counts.ghosts}</strong>
+                </span>
+                <span className="status-pill">
+                  <Shield size={13} color="var(--primary)" />
+                  מנהלים מוגנים: <strong>{syncPreview.plan.counts.protected}</strong>
+                </span>
+              </div>
+
+              {syncPreview.plan.controllers.some((c) => c.error) && (
+                <div className="alert alert-warn stack-xs" style={{ fontSize: 13 }}>
+                  {syncPreview.plan.controllers
+                    .filter((c) => c.error)
+                    .map((c) => (
+                      <div key={c.physicalDeviceId}>
+                        <strong>{c.physicalDeviceId}:</strong> {c.error}
+                      </div>
+                    ))}
+                </div>
+              )}
+
+              {syncPreview.plan.unmappedGates.length > 0 && (
+                <div className="alert alert-info" style={{ fontSize: 13 }}>
+                  שערים ללא שיוך בקר PalGate (מדולגים):{' '}
+                  {syncPreview.plan.unmappedGates.map((u) => u.gateName).join(', ')} — לחצו על{' '}
+                  <strong>שיוך בקרים</strong> לחיבור.
+                </div>
+              )}
+
+              {syncPreview.plan.operations.length === 0 ? (
+                <div className="alert alert-success" style={{ fontSize: 13.5 }}>
+                  כל השערים המסונכרנים תואמים למרשם הבניין — אין שינויים ממתינים לביצוע.
+                </div>
+              ) : (
+                <>
+                  <div className="stack-xs">
+                    {syncPreview.plan.operations.map((op) => (
+                      <div key={op.opKey} className="card-subtle row-between" style={{ fontSize: 13 }}>
+                        <div>
+                          <span
+                            className={`badge ${
+                              op.kind === 'remove'
+                                ? 'badge-danger'
+                                : op.kind === 'add'
+                                  ? 'badge-success'
+                                  : op.kind === 'update'
+                                    ? 'badge-warn'
+                                    : 'badge-neutral'
+                            }`}
+                            style={{ marginLeft: 6 }}
+                          >
+                            {op.kind === 'add'
+                              ? 'הוספה'
+                              : op.kind === 'update'
+                                ? 'עדכון'
+                                : op.kind === 'remove'
+                                  ? 'הסרה'
+                                  : 'עדכון גיליון'}
+                          </span>
+                          <strong>
+                            דירה {op.apartment} · {op.label}
+                          </strong>{' '}
+                          <span className="mono ltr" style={{ color: 'var(--ink-muted)' }}>
+                            {formatPalGatePhone(op.phoneE164)}
+                          </span>
+                          <div style={{ fontSize: 12, color: 'var(--ink-muted)', marginTop: 2 }}>
+                            {op.gateNames.join(' + ')} · {op.reasonHe}
+                          </div>
+                        </div>
+                        <span className="mono ltr" style={{ fontSize: 11.5, color: 'var(--ink-soft)' }}>
+                          {op.physicalDeviceId}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+
+                  <div className="row" style={{ gap: 8 }}>
+                    <button
+                      id="palgate-apply-btn"
+                      type="button"
+                      className="btn btn-primary"
+                      disabled={busy || !syncPreview.planToken}
+                      onClick={() => void handleApplyPalGateSync()}
+                    >
+                      <Check size={15} />{' '}
+                      {busy
+                        ? 'מסנכרן מול PalGate...'
+                        : `אשר וסנכרן מול PalGate (${syncPreview.plan.operations.length} פעולות)`}
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-sm"
+                      onClick={() => setSyncPreview(null)}
+                    >
+                      סגור תצוגה מקדימה
+                    </button>
+                  </div>
+                </>
+              )}
+
+              {/* Unmanaged Remote Ghost Users — NEVER auto-deleted */}
+              {syncPreview.plan.ghosts.length > 0 && (
+                <details className="card-subtle collapsible-card" style={{ padding: 0 }}>
+                  <summary style={{ fontSize: 13.5 }}>
+                    <span>
+                      מספרים ב-PalGate שאינם במרשם ({syncPreview.plan.ghosts.length}) — לא נמחקים
+                      אוטומטית
+                    </span>
+                  </summary>
+                  <div className="collapsible-body">
+                    {syncPreview.plan.ghosts.map((g) => (
+                      <div
+                        key={`${g.physicalDeviceId}-${g.phoneE164}`}
+                        className="row-between"
+                        style={{ fontSize: 13 }}
+                      >
+                        <div>
+                          <span className="badge badge-warn" style={{ marginLeft: 6 }}>
+                            רפאים
+                          </span>
+                          <strong className="mono ltr">{g.phoneE164}</strong> · {g.remoteLabel} (
+                          {g.gateNames.join(' + ')})
+                        </div>
+                        <button
+                          type="button"
+                          className="btn btn-secondary btn-sm"
+                          disabled={busy}
+                          onClick={async () => {
+                            for (const gid of g.gateIds) {
+                              await handleQueueGhost(gid, g.phoneE164, g.remoteLabel);
+                            }
+                            await handlePreviewPalGateSync();
+                          }}
+                        >
+                          הוסף לתור הסרה
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                </details>
+              )}
+            </div>
+          )}
+
+          {/* Collapsible Legacy Manual CSV / Drift Tools (always available fallback) */}
+          <details className="collapsible-card" style={{ borderTop: '1px solid var(--border)', borderRadius: 0 }}>
+            <summary style={{ padding: '10px 0 4px', fontSize: 13, color: 'var(--ink-muted)' }}>
+              כלי CSV ידניים והשוואת Drift (גיבוי ידני)
+            </summary>
+            <div className="row" style={{ gap: 8, paddingTop: 8 }}>
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                onClick={() => void handleExportPalGateCsv()}
+              >
+                <Download size={14} /> ייצוא CSV ל-PalGate
+              </button>
+              <button
+                type="button"
+                className="btn btn-accent btn-sm"
+                onClick={() => setDriftOpen((v) => !v)}
+              >
+                <Search size={14} /> השוואת Drift מקובץ CSV
+              </button>
+            </div>
+          </details>
         </div>
 
-        {/* Drift Audit Panel */}
+        {/* Manual CSV Drift Audit Panel */}
         {driftOpen && (
           <form onSubmit={handleRunDrift} className="card stack-md" style={{ borderColor: 'var(--primary)' }}>
             <div className="row-between">
@@ -578,7 +1108,7 @@ export function AdminRegistrySection({
                 </select>
               </div>
               <div className="field">
-                <label className="label">או טענו קובץ CSV מ-portal.pal-es.com</label>
+                <label className="label">או טענו קובץ CSV</label>
                 <input
                   type="file"
                   accept=".csv,.txt"

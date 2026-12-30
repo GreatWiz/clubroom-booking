@@ -81,6 +81,52 @@ describe('Fail-closed production configuration (SEC-01/SEC-07)', () => {
     expect(problemsFor(prodEnv({ RATE_LIMITS_DISABLED: 'true' })).join()).toMatch(/RATE_LIMITS_DISABLED/);
   });
 
+  it('validates optional PalGate Linked-Device env vars strictly in production', () => {
+    // Unset / empty strings are valid (PalGate sync simply stays disabled)
+    expect(
+      problemsFor(
+        prodEnv({
+          PALGATE_PHONE: '',
+          PALGATE_SESSION_TOKEN: '',
+          PALGATE_API_BASE_URL: '',
+        })
+      )
+    ).toEqual([]);
+
+    // Complete valid pair is accepted
+    expect(
+      problemsFor(
+        prodEnv({
+          PALGATE_PHONE: '972501111111',
+          PALGATE_SESSION_TOKEN: '000102030405060708090a0b0c0d0e0f',
+          PALGATE_TOKEN_TYPE: '2',
+        })
+      )
+    ).toEqual([]);
+
+    // Partial configuration or malformed hex is rejected
+    expect(problemsFor(prodEnv({ PALGATE_PHONE: '972501111111' })).join()).toMatch(
+      /PALGATE_PHONE and PALGATE_SESSION_TOKEN/
+    );
+    expect(
+      problemsFor(
+        prodEnv({
+          PALGATE_PHONE: '972501111111',
+          PALGATE_SESSION_TOKEN: 'not-32-hex',
+        })
+      ).join()
+    ).toMatch(/32-character hexadecimal/);
+
+    // Production SSRF guard: PALGATE_API_BASE_URL override forbidden in production
+    expect(
+      problemsFor(
+        prodEnv({
+          PALGATE_API_BASE_URL: 'http://127.0.0.1:9999/v1/bt',
+        })
+      ).join()
+    ).toMatch(/PALGATE_API_BASE_URL/);
+  });
+
   it('keeps local development frictionless (dev fallbacks, auto demo) and skips checks during build/export', () => {
     const dev = parseConfig({ NODE_ENV: 'development' } as NodeJS.ProcessEnv);
     expect(dev.DEMO_MODE).toBe(true);

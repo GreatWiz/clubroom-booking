@@ -272,9 +272,19 @@ function buildInitialDemoStore(): DemoStore {
   const fiveDaysAgoDate = formatDate(fiveDaysAgo);
   const nowIso = today.toISOString();
 
+  const demoGates = JSON.parse(DEFAULT_SETTINGS.access_gates_json).map(
+    (g: { gate_id: string; palgate_device_id?: string; relay?: string }) => {
+      if (g.gate_id === 'GATE-MAIN') return { ...g, palgate_device_id: 'PAL-DEMO-CTRL-1', relay: '1' };
+      if (g.gate_id === 'GATE-L1') return { ...g, palgate_device_id: 'PAL-DEMO-CTRL-1', relay: '2' };
+      if (g.gate_id === 'GATE-L2') return { ...g, palgate_device_id: 'PAL-DEMO-CTRL-2', relay: '1' };
+      return g;
+    }
+  );
+
   return {
     settings: {
       ...DEFAULT_SETTINGS,
+      access_gates_json: JSON.stringify(demoGates),
       hub_announcement_text:
         'מעדכנים את רשימת הטלפונים בשערי החניה (PalGate) — נא לוודא שפרטי הדירה מעודכנים תחת ״הדירה שלי״.',
     },
@@ -824,6 +834,18 @@ export class DemoFileRepository implements DataRepository {
     store.accessCredentials.push(...credentials);
     this.save(store);
     return credentials;
+  }
+
+  async batchUpdateAccessCredentials(credentials: AccessCredential[]): Promise<void> {
+    if (credentials.length === 0) return;
+    const store = this.load();
+    store.accessCredentials = store.accessCredentials ?? [];
+    for (const cred of credentials) {
+      const idx = store.accessCredentials.findIndex((c) => c.credential_id === cred.credential_id);
+      if (idx === -1) store.accessCredentials.push(cred);
+      else store.accessCredentials[idx] = cred;
+    }
+    this.save(store);
   }
 
   async listRegistrationRequests(): Promise<RegistrationRequest[]> {

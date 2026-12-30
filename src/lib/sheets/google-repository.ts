@@ -658,6 +658,48 @@ export class GoogleSheetsRepository implements DataRepository {
     return credentials;
   }
 
+  async batchUpdateAccessCredentials(credentials: AccessCredential[]): Promise<void> {
+    if (credentials.length === 0) return;
+    await this.ensureTab(SHEET_TABS.ACCESS_CREDENTIALS, HEADERS.ACCESS_CREDENTIALS);
+    const rows = await this.readTab(SHEET_TABS.ACCESS_CREDENTIALS);
+    const rowIndexById = new Map<string, number>();
+    for (let i = 0; i < rows.length; i++) {
+      if (rows[i][0]) rowIndexById.set(rows[i][0], i + 2);
+    }
+
+    const updates: Array<{ range: string; values: string[][] }> = [];
+    const toAppend: string[][] = [];
+
+    for (const cred of credentials) {
+      const serialized = credentialToRow(cred);
+      const sheetRow = rowIndexById.get(cred.credential_id);
+      if (sheetRow !== undefined) {
+        updates.push({
+          range: `${SHEET_TABS.ACCESS_CREDENTIALS}!A${sheetRow}:P${sheetRow}`,
+          values: [serialized],
+        });
+      } else {
+        toAppend.push(serialized);
+      }
+    }
+
+    if (updates.length > 0) {
+      await this.sheets.spreadsheets.values.batchUpdate({
+        spreadsheetId: this.spreadsheetId,
+        requestBody: { valueInputOption: 'RAW', data: updates },
+      });
+    }
+    if (toAppend.length > 0) {
+      await this.sheets.spreadsheets.values.append({
+        spreadsheetId: this.spreadsheetId,
+        range: `${SHEET_TABS.ACCESS_CREDENTIALS}!A:P`,
+        valueInputOption: 'RAW',
+        requestBody: { values: toAppend },
+      });
+    }
+    this.invalidate('access_credentials');
+  }
+
   async listRegistrationRequests(options?: { fresh?: boolean }): Promise<RegistrationRequest[]> {
     const cached = options?.fresh
       ? null

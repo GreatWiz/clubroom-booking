@@ -196,6 +196,13 @@ export class InMemoryRepo implements DataRepository {
     this.accessCredentials.push(...creds);
     return creds;
   }
+  async batchUpdateAccessCredentials(creds: AccessCredential[]) {
+    for (const c of creds) {
+      const idx = this.accessCredentials.findIndex((x) => x.credential_id === c.credential_id);
+      if (idx === -1) this.accessCredentials.push(c);
+      else this.accessCredentials[idx] = c;
+    }
+  }
 
   async listRegistrationRequests() { return this.registrationRequests; }
   async findRegistrationRequestById(id: string) {

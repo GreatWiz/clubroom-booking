@@ -27,6 +27,11 @@ const envSchema = z.object({
   GOOGLE_DRIVE_PHOTOS_FOLDER_ID: z.string().optional().default(''),
   NUKI_API_TOKEN: z.string().optional().default(''),
   NUKI_SMARTLOCK_ID: z.string().optional().default(''),
+  // Optional PalGate Linked-Device App API credentials (server-only; never required)
+  PALGATE_PHONE: z.string().optional().default(''),
+  PALGATE_SESSION_TOKEN: z.string().optional().default(''),
+  PALGATE_TOKEN_TYPE: z.string().optional().default('2'),
+  PALGATE_API_BASE_URL: z.string().optional().default(''),
   EMAIL_PROVIDER: z.enum(['console', 'resend', 'smtp']).default('console'),
   EMAIL_FROM: z.string().default('Club Room <clubroom@localhost>'),
   RESEND_API_KEY: z.string().optional().default(''),
@@ -149,6 +154,26 @@ export function findProductionConfigProblems(cfg: AppConfig, rawDemoMode: string
 
   if (cfg.RATE_LIMITS_DISABLED) {
     problems.push('RATE_LIMITS_DISABLED=true is only allowed in development/E2E.');
+  }
+
+  const hasPgPhone = Boolean(cfg.PALGATE_PHONE.trim());
+  const hasPgToken = Boolean(cfg.PALGATE_SESSION_TOKEN.trim());
+  if (hasPgPhone !== hasPgToken) {
+    problems.push(
+      'Partial PalGate config: set both PALGATE_PHONE and PALGATE_SESSION_TOKEN, or leave both empty.'
+    );
+  }
+  if (hasPgPhone && !/^\+?\d{8,15}$/.test(cfg.PALGATE_PHONE.trim())) {
+    problems.push('PALGATE_PHONE must contain 8-15 digits (e.g. 972501234567).');
+  }
+  if (hasPgToken && !/^[0-9a-fA-F]{32}$/.test(cfg.PALGATE_SESSION_TOKEN.trim())) {
+    problems.push('PALGATE_SESSION_TOKEN must be a 32-character hexadecimal string.');
+  }
+  if (hasPgToken && !['0', '1', '2', ''].includes(cfg.PALGATE_TOKEN_TYPE.trim())) {
+    problems.push('PALGATE_TOKEN_TYPE must be 0, 1, or 2.');
+  }
+  if (cfg.PALGATE_API_BASE_URL.trim()) {
+    problems.push('PALGATE_API_BASE_URL override is not allowed in production.');
   }
 
   return problems;

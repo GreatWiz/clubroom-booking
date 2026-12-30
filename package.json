@@ -14,7 +14,8 @@
     "setup": "tsx scripts/setup-building.ts",
     "sheet:init": "tsx scripts/init-google-sheet.ts",
     "sheet:archive": "tsx scripts/archive-google-sheet.ts",
-    "nuki:list": "tsx scripts/list-nuki-locks.ts"
+    "nuki:list": "tsx scripts/list-nuki-locks.ts",
+    "palgate:link": "tsx scripts/palgate-link.ts"
   },
   "dependencies": {
     "googleapis": "^190.0.0",

@@ -1218,39 +1218,57 @@ export async function markCredentialDone(
     return { error: 'רק ועד הבית רשאי לעדכן סטטוס גישה.' };
   }
   const repo = getRepository();
-  const [cred, settings] = await Promise.all([
-    repo.findAccessCredentialById(credentialId),
-    repo.getSettings(),
-  ]);
-  if (!cred) return { error: 'רשומת הגישה לא נמצאה.' };
 
-  const nowIso = new Date().toISOString();
-  const updated: AccessCredential = {
-    ...cred,
-    status: nextStatus,
-    external_ref: externalRef || cred.external_ref,
-    provisioned_at: nextStatus === 'active' ? nowIso : cred.provisioned_at,
-    provisioned_by: nextStatus === 'active' ? admin.resident_id : cred.provisioned_by,
-    revoked_at: nextStatus === 'revoked' ? nowIso : cred.revoked_at,
-  };
-  await repo.upsertAccessCredential(updated);
+  const locked = await withDistributedLock(
+    'registry',
+    async () => {
+      const [allCreds, settings] = await Promise.all([
+        repo.listAccessCredentials(undefined, { fresh: true }),
+        repo.getSettings(),
+      ]);
+      const cred = allCreds.find((c) => c.credential_id === credentialId) ?? null;
+      if (!cred) return { error: 'רשומת הגישה לא נמצאה.' as const };
 
-  const gateName =
-    parseAccessGates(settings.access_gates_json).find((g) => g.gate_id === cred.gate_id)?.name ??
-    cred.gate_id;
+      const nowIso = new Date().toISOString();
+      const updated: AccessCredential = {
+        ...cred,
+        status: nextStatus,
+        external_ref: externalRef || cred.external_ref,
+        provisioned_at: nextStatus === 'active' ? nowIso : cred.provisioned_at,
+        provisioned_by: nextStatus === 'active' ? admin.resident_id : cred.provisioned_by,
+        revoked_at: nextStatus === 'revoked' ? nowIso : cred.revoked_at,
+      };
+      await repo.upsertAccessCredential(updated);
 
-  await repo.appendAudit({
-    timestamp: nowIso,
-    actor_id: admin.resident_id,
-    action: nextStatus === 'active' ? 'CREDENTIAL_PROVISIONED' : 'CREDENTIAL_REVOKED',
-    booking_id: cred.credential_id,
-    status: 'ok',
-    details: `Apt ${cred.apartment} ${gateName} ${cred.value}`,
-  });
+      const gateName =
+        parseAccessGates(settings.access_gates_json).find((g) => g.gate_id === cred.gate_id)
+          ?.name ?? cred.gate_id;
 
-  const resident = cred.resident_id ? await repo.findResidentById(cred.resident_id) : null;
-  await sendCredentialUpdatedEmail(resident, updated, gateName, settings);
-  return { credential: updated };
+      await repo.appendAudit({
+        timestamp: nowIso,
+        actor_id: admin.resident_id,
+        action: nextStatus === 'active' ? 'CREDENTIAL_PROVISIONED' : 'CREDENTIAL_REVOKED',
+        booking_id: cred.credential_id,
+        status: 'ok',
+        details: `Apt ${cred.apartment} ${gateName} ${cred.value}`,
+      });
+
+      const resident = cred.resident_id ? await repo.findResidentById(cred.resident_id) : null;
+      return { credential: updated, resident, gateName, settings };
+    },
+    { ttlMs: 20_000, waitMs: 10_000 }
+  );
+
+  if ('error' in locked && locked.error) {
+    return { error: locked.error };
+  }
+  await sendCredentialUpdatedEmail(
+    locked.resident,
+    locked.credential,
+    locked.gateName,
+    locked.settings
+  );
+  return { credential: locked.credential };
 }
 
 /**

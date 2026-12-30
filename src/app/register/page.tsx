@@ -65,7 +65,6 @@ export default function RegisterPage() {
   const [intercomPhone, setIntercomPhone] = useState('');
   const [parkingPhone1, setParkingPhone1] = useState('');
   const [parkingPhone2, setParkingPhone2] = useState('');
-  const [parkingPlate, setParkingPlate] = useState('');
   const [proofFile, setProofFile] = useState<File | null>(null);
 
   const [busy, setBusy] = useState(false);
@@ -171,9 +170,6 @@ export default function RegisterPage() {
       .map((v) => v.trim())
       .filter(Boolean)
       .map((value) => ({ value, label: fullName.trim() }));
-    const parkingPlates = parkingPlate.trim()
-      ? [{ value: parkingPlate.trim(), label: fullName.trim() }]
-      : [];
 
     const payload = {
       registrationToken,
@@ -193,7 +189,6 @@ export default function RegisterPage() {
       },
       parking: {
         phones: parkingPhones,
-        plates: parkingPlates,
       },
       proof_type: proofFile ? (isTenant ? 'lease_cover' : 'ownership_proof') : '',
     };
@@ -570,20 +565,6 @@ export default function RegisterPage() {
                     placeholder="052-7654321"
                   />
                 </div>
-              </div>
-              <div className="field">
-                <label htmlFor="reg-plate" className="label">
-                  לוחית רישוי (אופציונלי)
-                </label>
-                <input
-                  id="reg-plate"
-                  type="text"
-                  dir="ltr"
-                  className="input"
-                  value={parkingPlate}
-                  onChange={(e) => setParkingPlate(e.target.value)}
-                  placeholder="123-45-678"
-                />
               </div>
             </div>
 

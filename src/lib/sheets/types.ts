@@ -64,6 +64,7 @@ export interface DataRepository {
   findAccessCredentialById(credentialId: string): Promise<AccessCredential | null>;
   upsertAccessCredential(credential: AccessCredential): Promise<AccessCredential>;
   appendAccessCredentials?(credentials: AccessCredential[]): Promise<AccessCredential[]>;
+  batchUpdateAccessCredentials?(credentials: AccessCredential[]): Promise<void>;
 
   listRegistrationRequests(options?: { fresh?: boolean }): Promise<RegistrationRequest[]>;
   findRegistrationRequestById(requestId: string): Promise<RegistrationRequest | null>;
